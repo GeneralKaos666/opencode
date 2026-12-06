@@ -1,6 +1,8 @@
 import { describe, expect } from "bun:test"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
+import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
+import { Instructions } from "@opencode/core/instructions/index"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -11,16 +13,26 @@ import { readInitial, readUpdate } from "../lib/instructions"
 
 const echo: CodeModeCatalog.Tool = {
   type: "tool",
-  name: "notes.echo",
+  name: "echo",
   description: "Echo text",
   signature: "tools.notes.echo({\n  text: string,\n}): Promise<string>",
 }
-
-const lookup: CodeModeCatalog.Tool = {
-  type: "tool",
-  name: "orders.lookup",
-  description: "Look up an order",
-  signature: "tools.orders.lookup({\n  id: string,\n}): Promise<unknown>",
+const notes = (pinned = false): CodeModeCatalog.Namespace => ({
+  type: "namespace",
+  name: "notes",
+  tools: [{ ...echo, pinned }],
+})
+const orders: CodeModeCatalog.Namespace = {
+  type: "namespace",
+  name: "orders",
+  tools: [
+    {
+      type: "tool",
+      name: "lookup",
+      description: "Look up an order",
+      signature: "tools.orders.lookup({\n  id: string,\n}): Promise<unknown>",
+    },
+  ],
 }
 
 describe("CodeModeInstructions", () => {
@@ -32,9 +44,9 @@ describe("CodeModeInstructions", () => {
       )
 
       // The empty notice never explained Code Mode, so the first tools restate the whole catalog.
-      const added = yield* readUpdate(CodeModeInstructions.make({ tools: [echo] }), initialized)
+      const added = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), initialized)
       expect(added.text).toContain("This catalog supersedes the previous Code Mode tool catalog.")
-      expect(added.text).toContain("- notes (1 tool, none shown)")
+      expect(added.text).toContain("\n- notes")
 
       expect(yield* readUpdate(CodeModeInstructions.make({ tools: [] }), { values: added.values })).toMatchObject({
         text:
@@ -44,26 +56,23 @@ describe("CodeModeInstructions", () => {
     }),
   )
 
-  it.effect("renders the initial catalog, semantic deltas, and removal", () =>
+  it.effect("renders the initial catalog, block deltas, and removal", () =>
     Effect.gen(function* () {
-      const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [echo] }))
+      const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [notes()] }))
       expect(initialized.text).toContain(
         "The tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool.",
       )
-      expect(initialized.text).toContain("The catalog is partial.")
-      expect(initialized.text).toContain("## Code Mode tools (call only inside `execute`)")
-      expect(initialized.text).toContain("- notes (1 tool, none shown)")
+      expect(initialized.text).toContain("## Code Mode tools (call only inside `execute`)\n\n- notes")
       expect(initialized.text).not.toContain(echo.signature)
 
-      const added = yield* readUpdate(CodeModeInstructions.make({ tools: [echo, lookup] }), initialized)
+      const added = yield* readUpdate(CodeModeInstructions.make({ tools: [notes(), orders] }), initialized)
       expect(added.text).toBe(
-        "The Code Mode tool catalog has changed.\n\nNew tools are available:\n- orders (1 tool, none shown)",
+        "The Code Mode tool catalog has changed.\n\nNew or changed listings (each replaces an earlier listing of the same name):\n- orders",
       )
 
-      const removed = yield* readUpdate(CodeModeInstructions.make({ tools: [echo] }), { values: added.values })
+      const removed = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), { values: added.values })
       expect(removed.text).toBe(
-        "The Code Mode tool catalog has changed.\n\n" +
-          "The following tool namespaces are no longer available and must not be used: `orders`.",
+        "The Code Mode tool catalog has changed.\n\nNamespaces no longer available; do not use: `orders`.",
       )
 
       expect(yield* readUpdate(CodeModeInstructions.make(), initialized)).toMatchObject({
@@ -72,17 +81,87 @@ describe("CodeModeInstructions", () => {
     }),
   )
 
-  it.effect("reports an existing tool's listing once it becomes pinned", () =>
+  it.effect("lists a tool once it is pinned and retracts it once it is not", () =>
     Effect.gen(function* () {
-      const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [echo] }))
-      expect(initialized.text).toContain("- notes (1 tool, none shown)")
-
-      const pinned = yield* readUpdate(CodeModeInstructions.make({ tools: [{ ...echo, pinned: true }] }), initialized)
+      const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [notes()] }))
+      const pinned = yield* readUpdate(CodeModeInstructions.make({ tools: [notes(true)] }), initialized)
       expect(pinned.text).toBe(
         "The Code Mode tool catalog has changed.\n\n" +
-          "Changed tool listings supersede the previously listed ones:\n" +
+          "New or changed listings (each replaces an earlier listing of the same name):\n" +
           `  - ${echo.signature} // ${echo.description}`,
       )
+      const unpinned = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), pinned)
+      expect(unpinned.text).toBe(
+        "The Code Mode tool catalog has changed.\n\n" +
+          "No longer listed: tools.notes.echo. Before calling one, find it with `search(...)`; it may be gone.",
+      )
+    }),
+  )
+
+  it.effect("moves a session stored before blocks to the new layout with one small update", () =>
+    Effect.gen(function* () {
+      const legacy = {
+        values: {
+          "core/codemode": {
+            total: 2,
+            namespaces: [
+              { name: "notes", tools: ["notes.echo"], entries: [] },
+              { name: "orders", tools: ["orders.lookup"], entries: [] },
+            ],
+          },
+        },
+      }
+      // The stored catalog already shows what a fresh one does, so nothing is said and nothing advances.
+      expect(yield* readUpdate(CodeModeInstructions.make({ tools: [notes(), orders] }), legacy)).toMatchObject({
+        text: "",
+        values: legacy.values,
+      })
+      expect((yield* readUpdate(CodeModeInstructions.make({ tools: [notes(true), orders] }), legacy)).text).toBe(
+        "The Code Mode tool catalog has changed.\n\n" +
+          "New or changed listings (each replaces an earlier listing of the same name):\n" +
+          `  - ${echo.signature} // ${echo.description}`,
+      )
+    }),
+  )
+
+  it.effect("tells the model which Code Mode globals it has after any sequence of changes", () =>
+    Effect.gen(function* () {
+      // What the model believes about `agent()` and `llm()`, read from the guide and its updates.
+      const read = (belief: { agent: boolean; llm: boolean }, text: string) => {
+        if (text.includes("## agent(), agent.start() and llm() in Code Mode"))
+          Object.assign(belief, { agent: true, llm: true })
+        // The llm()-only guide alone doesn't say agent() went away.
+        if (text.includes("## llm() in Code Mode")) belief.llm = true
+        if (text.includes("agent() and agent.start() are no longer available")) belief.agent = false
+        if (text.includes("agent(), agent.start() and llm() are no longer available"))
+          Object.assign(belief, { agent: false, llm: false })
+      }
+      const states = [
+        { enabled: true, spawn: true },
+        { enabled: true, spawn: false },
+        { enabled: false, spawn: true },
+      ]
+      for (const seed of Array.from({ length: 50 }, (_, index) => index)) {
+        const sources = (state: (typeof states)[number], pinned: boolean) =>
+          Instructions.combine([
+            CodeModeInstructions.make({ tools: [notes(pinned)] }),
+            CodeModeAgents.instructions(state.enabled, state.spawn),
+          ])
+        let state = states[seed % 3]!
+        let current = yield* readInitial(sources(state, false))
+        const belief = { agent: false, llm: false }
+        read(belief, current.text)
+        for (const step of Array.from({ length: 10 }, (_, index) => index)) {
+          state = states[Math.floor(seed / 3 ** (step % 4)) % 3]!
+          current = yield* readUpdate(sources(state, (seed + step) % 4 === 0), current)
+          read(belief, current.text)
+          expect({ seed, step, belief }).toEqual({
+            seed,
+            step,
+            belief: { agent: state.enabled && state.spawn, llm: state.enabled },
+          })
+        }
+      }
     }),
   )
 
@@ -130,7 +209,7 @@ describe("CodeModeInstructions", () => {
         }),
       )
 
-      expect(initialized.text).toContain("- tools (2 tools, none shown) // Project utilities")
+      expect(initialized.text).toContain("- tools // Project utilities")
       expect(reordered.changed).toBe(false)
       expect(reordered.text).toBe("")
     }).pipe(Effect.provide(layer))

@@ -229,7 +229,7 @@ describe("InstructionState", () => {
     }),
   )
 
-  it.effect("records reordered instructions without emitting update text", () =>
+  it.effect("commits nothing for a change with no text, so every later update has a notice", () =>
     Effect.gen(function* () {
       const sessionID = SessionSchema.ID.make("ses_instruction_reorder")
       const { db, events } = yield* setup(sessionID)
@@ -247,7 +247,7 @@ describe("InstructionState", () => {
       yield* arrange([second, first])
       yield* InstructionState.prepare(db, events, yield* discovery.load(), sessionID)
 
-      expect((yield* instructionEvents(db, sessionID)).map((event) => event.data.text)).toEqual([undefined, undefined])
+      expect((yield* instructionEvents(db, sessionID)).map((event) => event.data.metadata)).toHaveLength(1)
       expect(yield* db.select().from(SessionMessageTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
@@ -412,6 +412,50 @@ describe("InstructionState", () => {
       // A no-op observation adds nothing.
       yield* InstructionState.prepare(db, events, instructions, sessionID)
       expect(yield* messages()).toHaveLength(1)
+    }),
+  )
+
+  it.effect("rebuilds the state at any message after the epoch start from the notices' deltas", () =>
+    Effect.gen(function* () {
+      const sessionID = SessionSchema.ID.make("ses_instruction_at")
+      const { db, events } = yield* setup(sessionID)
+      let value = "one"
+      const instructions = source(
+        "test/context",
+        Effect.sync(() => value),
+      )
+      yield* InstructionState.prepare(db, events, instructions, sessionID)
+      const start = (yield* InstructionState.epochStart(db, sessionID))!
+      value = "two"
+      yield* InstructionState.prepare(db, events, instructions, sessionID)
+      value = "three"
+      yield* InstructionState.prepare(db, events, instructions, sessionID)
+      const [second, third] = yield* db
+        .select({ seq: SessionMessageTable.seq })
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, sessionID))
+        .orderBy(asc(SessionMessageTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      const initial = { "test/context": Instructions.hash("one") }
+
+      expect(yield* InstructionState.at(db, sessionID, start)).toEqual({
+        epochStart: start,
+        throughSeq: start,
+        initial,
+        current: initial,
+      })
+      expect(yield* InstructionState.at(db, sessionID, third!.seq - 1)).toEqual({
+        epochStart: start,
+        throughSeq: second!.seq,
+        initial,
+        current: { "test/context": Instructions.hash("two") },
+      })
+      expect(yield* InstructionState.at(db, sessionID, third!.seq)).toMatchObject({
+        throughSeq: third!.seq,
+        current: { "test/context": Instructions.hash("three") },
+      })
+      expect(yield* InstructionState.at(db, sessionID, start - 1)).toBeUndefined()
     }),
   )
 
