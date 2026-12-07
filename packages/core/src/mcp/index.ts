@@ -142,9 +142,7 @@ const advance = (entry: ServerEntry, transition: McpLifecycle.Transition) => {
 }
 
 const status = (entry: ServerEntry): Status =>
-  entry.phase._tag === "Idle" && entry.connection.client
-    ? { status: "connected" }
-    : McpLifecycle.offline(entry.phase)
+  entry.phase._tag === "Idle" && entry.connection.client ? { status: "connected" } : McpLifecycle.offline(entry.phase)
 
 // A client-hosted MCP server attached over a connection the client opened. Internal: never listed,
 // never reconciled against config, and removed entirely once its scope or connection closes.
@@ -511,7 +509,9 @@ export const layer = (options?: Options) =>
                 }),
                 // Wake waiting subscriptions as soon as the server connects instead of sleeping out the backoff timer.
                 bus.subscribe(McpEvent.StatusChanged).pipe(
-                  Stream.filter((event) => event.data.server === name && entries.get(name)?.connection.client !== undefined),
+                  Stream.filter(
+                    (event) => event.data.server === name && entries.get(name)?.connection.client !== undefined,
+                  ),
                   Stream.runHead,
                   Effect.asVoid,
                 ),
@@ -699,12 +699,13 @@ export const layer = (options?: Options) =>
         yield* switchCredential(name, entry)
       })
 
+      const resolveCwd = async (directory: string, cwd: string | undefined) => {
+        if (!cwd) return directory
+        const { McpStdio } = await import("./stdio.js")
+        return McpStdio.resolveCwd(directory, cwd)
+      }
+
       const savedKeys = Effect.fnUntraced(function* (entry: ServerEntry, credentialID?: string) {
-        const cwd = yield* Effect.promise(async () => {
-          if (entry.config.type !== "local") return undefined
-          const { McpStdio } = await import("./stdio.js")
-          return McpStdio.resolveCwd(location.directory, entry.config.cwd)
-        })
         const key = (cwd?: string) =>
           McpResilience.savedKey({
             workspaceID: location.workspaceID,
@@ -712,7 +713,10 @@ export const layer = (options?: Options) =>
             credential: credentialID,
             cwd,
           })
-        return entry.config.type === "local" ? [key(cwd), key()] : [key()]
+        if (entry.config.type !== "local") return [key()]
+        const configuredCwd = entry.config.cwd
+        const cwd = yield* Effect.promise(() => resolveCwd(location.directory, configuredCwd))
+        return [key(cwd), key()]
       })
 
       const readSaved = Effect.fnUntraced(function* (name: ServerName, entry: ServerEntry) {
@@ -890,7 +894,9 @@ export const layer = (options?: Options) =>
           (config.type === "remote" || environment.local === true)
         const base: Omit<McpConnection.Input, "endpointLoads" | "shared" | "spec"> = {
           authProvider: Effect.suspend(() =>
-            selectCredential(name, entry).pipe(Effect.flatMap((credential) => connectProvider(name, entry, credential))),
+            selectCredential(name, entry).pipe(
+              Effect.flatMap((credential) => connectProvider(name, entry, credential)),
+            ),
           ),
           elicitation,
           environment,
@@ -994,12 +1000,13 @@ export const layer = (options?: Options) =>
                     }
                   }
                   // Resolved exactly as the spawn resolves it, `~` included, so the key matches where the server runs.
-                  const { McpStdio } = yield* Effect.promise(() => import("./stdio.js"))
+                  const configuredCwd = spec.target.config.cwd
+                  const cwd = yield* Effect.promise(() => resolveCwd(spec.directory, configuredCwd))
                   return {
                     key: McpPool.key({
                       ...spec,
                       config: spec.target.config,
-                      cwd: McpStdio.resolveCwd(spec.directory, spec.target.config.cwd),
+                      cwd,
                     }),
                     authProvider: base.authProvider,
                   }
@@ -1368,15 +1375,15 @@ export const layer = (options?: Options) =>
         }),
         // Reads report what is connected now; servers still starting contribute once they publish a change.
         tools: Effect.fn("MCP.tools")(function* () {
+          const compare = (a: Tool, b: Tool) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name)
+          const configured = Array.from(entries).flatMap(([name, entry]) => serverTools(name, entry))
           const clients = serving().flatMap(([, entry]) => entry.tools)
+          if (clients.length === 0) return configured.sort(compare)
           // Match callTool: an attached client's tool shadows a configured server's tool of the same name.
           const shadowed = new Set(clients.map((tool) => `${tool.server}\0${tool.name}`))
-          return [
-            ...Array.from(entries)
-              .flatMap(([name, entry]) => serverTools(name, entry))
-              .filter((tool) => !shadowed.has(`${tool.server}\0${tool.name}`)),
-            ...clients,
-          ].toSorted((a, b) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name))
+          return [...configured.filter((tool) => !shadowed.has(`${tool.server}\0${tool.name}`)), ...clients].sort(
+            compare,
+          )
         }),
         awaitStartup: Effect.fn("MCP.awaitStartup")(function* () {
           const now = yield* Clock.currentTimeMillis
@@ -1456,7 +1463,8 @@ export const layer = (options?: Options) =>
           const replaced = new Set(clients.map((client) => client.server))
           return Array.from(entries)
             .flatMap(([server, entry]) => {
-              const instructions = entry.connection.client?.instructions ?? McpLifecycle.retained(entry.phase)?.instructions
+              const instructions =
+                entry.connection.client?.instructions ?? McpLifecycle.retained(entry.phase)?.instructions
               if (!instructions) return []
               return replaced.has(server) ? [] : [{ server, instructions }]
             })
