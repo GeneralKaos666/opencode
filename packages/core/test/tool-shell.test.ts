@@ -1079,10 +1079,10 @@ describe("ShellTool", () => {
           const snapshot = yield* registry.snapshot()
           // Pinned: listed even when the catalog has no room for other tools, with the result contract in the field
           // annotations.
-          const pinned = CodeModeCatalog.build(snapshot.codeModeCatalog!).blocks.filter((block) =>
-            block.id.startsWith("tool:"),
+          const pinned = CodeModeCatalog.build(snapshot.codeModeCatalog!).blocks.filter(
+            (block) => block._tag === "tool",
           )
-          expect(pinned.map((block) => block.id)).toEqual(["tool:shell"])
+          expect(pinned.map(CodeModeCatalog.key)).toEqual(["tool:shell"])
           expect(pinned[0]!.text).toContain("Execute a shell command and return its output.")
           expect(pinned[0]!.text).toContain("Commands run until they exit.")
           expect(pinned[0]!.text).not.toContain("timeout?:")

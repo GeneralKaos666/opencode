@@ -93,7 +93,7 @@ describe("CodeModeInstructions", () => {
       const unpinned = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), pinned)
       expect(unpinned.text).toBe(
         "The Code Mode tool catalog has changed.\n\n" +
-          "No longer listed: tools.notes.echo. Before calling one, find it with `search(...)`; it may be gone.",
+          "No longer listed with a signature: tools.notes.echo. Before calling one, find it with `search(...)`; it may be gone.",
       )
     }),
   )

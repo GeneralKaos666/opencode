@@ -1976,8 +1976,9 @@ describe("SessionRunnerLLM", () => {
     expect(
       yield* s.db.select().from(InstructionStateTable).where(eq(InstructionStateTable.session_id, grandchild.id)).get(),
     ).toMatchObject({
-      initial_values: { "test/context": Instructions.hash("Changed context") },
-      current_values: { "test/context": Instructions.hash("Changed context") },
+      // Before anything was copied, the grandchild starts from the baseline its first message saw.
+      initial_values: { "test/context": Instructions.hash("Initial context") },
+      current_values: { "test/context": Instructions.hash("Initial context") },
     })
     return undefined
   })

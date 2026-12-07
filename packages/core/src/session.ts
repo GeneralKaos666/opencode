@@ -4,7 +4,7 @@ export * from "./session/schema.js"
 import { AI } from "@opencode/ai/effect"
 import { DateTime, Effect, Layer, Context, Option, Stream } from "effect"
 import { ListAnchor, ListCursor, ListFilter } from "@opencode/schema/session"
-import { and, desc, eq, lt, lte } from "drizzle-orm"
+import { and, desc, eq } from "drizzle-orm"
 import { Project } from "./project.js"
 import { Model } from "@opencode/schema/model"
 import { Location } from "./location.js"
@@ -386,33 +386,15 @@ const layer = Layer.effect(
         const inherited = yield* db
           .transaction(() =>
             Effect.gen(function* () {
-              const copied = yield* db
-                .select({ seq: SessionMessageTable.seq })
-                .from(SessionMessageTable)
-                .where(
-                  and(
-                    eq(SessionMessageTable.session_id, parent.id),
-                    input.before
-                      ? lt(SessionMessageTable.seq, boundary.seq)
-                      : lte(SessionMessageTable.seq, boundary.seq),
-                  ),
-                )
-                .orderBy(desc(SessionMessageTable.seq))
-                .limit(1)
-                .get()
-                .pipe(Effect.orDie)
-              // The state the parent's model had at the boundary keeps the fork's prompt identical to the parent's, so
-              // it reuses the parent's prompt cache. Before the parent's last compaction that state is gone, and the
+              // The state the parent's model had through the boundary keeps the fork's prompt identical to the parent's,
+              // so it reuses the parent's prompt cache. Before the parent's last compaction that state is gone, and the
               // fork takes the newest values instead.
-              const epoch = copied === undefined ? undefined : yield* InstructionState.at(db, parent.id, copied.seq)
-              const instructions = epoch?.current ?? (yield* InstructionState.current(db, parent.id))
+              const epoch = yield* InstructionState.at(db, parent.id, input.before ? boundary.seq - 1 : boundary.seq)
               return {
-                ...(instructions === undefined ? {} : { instructions }),
-                ...(epoch === undefined
-                  ? {}
-                  : {
-                      instructionEpoch: { start: epoch.epochStart, through: epoch.throughSeq, initial: epoch.initial },
-                    }),
+                instructions: epoch?.current ?? (yield* InstructionState.current(db, parent.id)),
+                ...(epoch && {
+                  instructionEpoch: { start: epoch.epochStart, through: epoch.throughSeq, initial: epoch.initial },
+                }),
                 instructionEntries: yield* InstructionEntry.snapshot(db, parent.id),
               }
             }),

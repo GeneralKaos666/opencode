@@ -16,23 +16,21 @@ export function render(catalog: CodeModeCatalog.Catalog) {
 // Changed and new blocks are sent as they are and removed ones by name, so the model ends up with exactly the blocks
 // a fresh catalog shows. A changed header or an empty side restates the whole catalog instead.
 export function update(previous: CodeModeCatalog.Catalog, current: CodeModeCatalog.Catalog) {
-  const replacement = `The Code Mode tool catalog has changed. This catalog supersedes the previous Code Mode tool catalog.\n\n${render(current)}`
   if (previous.blocks.length === 0 && current.blocks.length === 0) return undefined
+  const replacement = `The Code Mode tool catalog has changed. This catalog supersedes the previous Code Mode tool catalog.\n\n${render(current)}`
   if (previous.blocks.length === 0 || current.blocks.length === 0 || previous.header !== current.header)
     return replacement
-  const before = new Map(previous.blocks.map((block) => [block.id, block.text]))
-  const after = new Set(current.blocks.map((block) => block.id))
-  const upserted = current.blocks.filter((block) => before.get(block.id) !== block.text)
-  const removed = previous.blocks.map((block) => block.id).filter((id) => !after.has(id))
+  const before = new Map(previous.blocks.map((block) => [CodeModeCatalog.key(block), block.text]))
+  const after = new Set(current.blocks.map(CodeModeCatalog.key))
+  const upserted = current.blocks.filter((block) => before.get(CodeModeCatalog.key(block)) !== block.text)
+  const removed = previous.blocks.filter((block) => !after.has(CodeModeCatalog.key(block)))
   // A gone namespace takes the blocks under it along.
-  const namespaces = removed.filter((id) => id.startsWith("ns:") && !id.includes("."))
-  const folded = removed.filter(
-    (id) =>
-      !namespaces.some(
-        (namespace) => id === namespace || id.startsWith(`tool:${namespace.slice(3)}.`) || id.startsWith(`${namespace}.`),
-      ),
+  const namespaces = new Set(
+    removed.flatMap((block) => (block._tag === "namespace" && block.path.length === 1 ? block.path : [])),
   )
-  const unlisted = folded.filter((id) => id !== "other").map((id) => toolExpression(id.slice(id.indexOf(":") + 1)))
+  const unlisted = removed.flatMap((block) =>
+    block._tag === "other" || namespaces.has(block.path[0] ?? "") ? [] : [toolExpression(block.path.join("."))],
+  )
   const parts = [
     "The Code Mode tool catalog has changed.",
     ...(upserted.length === 0
@@ -46,12 +44,12 @@ export function update(previous: CodeModeCatalog.Catalog, current: CodeModeCatal
     ...(unlisted.length === 0
       ? []
       : [
-          `No longer listed: ${unlisted.join(", ")}. Before calling one, find it with \`search(...)\`; it may be gone.`,
+          `No longer listed with a signature: ${unlisted.join(", ")}. Before calling one, find it with \`search(...)\`; it may be gone.`,
         ]),
-    ...(namespaces.length === 0
+    ...(namespaces.size === 0
       ? []
-      : [`Namespaces no longer available; do not use: ${namespaces.map((id) => `\`${id.slice(3)}\``).join(", ")}.`]),
-    ...(folded.includes("other") ? ["Every top-level Code Mode tool is now listed."] : []),
+      : [`Namespaces no longer available; do not use: ${[...namespaces].map((name) => `\`${name}\``).join(", ")}.`]),
+    ...(removed.some((block) => block._tag === "other") ? ["Every top-level Code Mode tool is now listed."] : []),
   ]
   if (parts.length === 1) return undefined
   const text = parts.join("\n\n")

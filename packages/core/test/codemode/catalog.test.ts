@@ -33,6 +33,9 @@ const render = (tools: CodeModeCatalog.Inventory["tools"]) =>
   CodeModeInstructions.render(CodeModeCatalog.build({ tools }))
 const update = (previous: CodeModeCatalog.Inventory["tools"], current: CodeModeCatalog.Inventory["tools"]) =>
   CodeModeInstructions.update(CodeModeCatalog.build({ tools: previous }), CodeModeCatalog.build({ tools: current }))
+const decode = Schema.decodeUnknownSync(Schema.toCodecJson(CodeModeCatalog.Catalog))
+// A stored catalog with another header, as one written by an earlier release.
+const withHeader = (catalog: CodeModeCatalog.Catalog, header: string) => decode({ ...catalog, header })
 const marker = "## Code Mode tools (call only inside `execute`)\n\n"
 const listing = (text: string) => text.slice(text.indexOf(marker) + marker.length)
 
@@ -55,7 +58,7 @@ const world = [
 ]
 
 describe("CodeModeCatalog.build", () => {
-  test("lists pinned tools with signatures and namespaces with their full descriptions, and names only unpinned built-ins", () => {
+  test("lists pinned tools with signatures, namespaces with their full descriptions, and other top-level tools by name", () => {
     expect(listing(render(world))).toBe(
       [
         "- tools.read({",
@@ -71,18 +74,37 @@ describe("CodeModeCatalog.build", () => {
         "}): Promise<string> // Create a session.",
         "    // Returns its ID.",
         "  - opencode.worktree // Worktree tools.",
-        "- Other top-level tools aren't listed here, including `generate_image`: find them with `search(...)`.",
+        "- Other top-level tools, not listed with signatures: approve_alert, generate_image; find their arguments with `search(...)`.",
       ].join("\n"),
     )
-    expect(render(world)).not.toContain("approve_alert")
     expect(render(world)).not.toContain("get_issue")
     expect(render(world)).not.toContain("browser")
   })
 
-  test("renders the same text for one unpinned top-level tool and a thousand", () => {
-    const many = Array.from({ length: 1_000 }, (_, index) => tool(`plugin_${index}`, `Plugin ${index}`))
-    expect(render([...world, ...many])).toBe(render(world))
-    expect(update(world, [...world, ...many])).toBeUndefined()
+  test("names at most 100 other top-level tools, so changes past them send nothing", () => {
+    const many = Array.from({ length: 1_000 }, (_, index) =>
+      tool(`plugin_${String(index).padStart(4, "0")}`, "Plugin."),
+    )
+    const line = listing(render(many))
+    expect(line.startsWith("- Other top-level tools, not listed with signatures: plugin_0000, plugin_0001,")).toBe(true)
+    expect(line.endsWith("plugin_0099 and more: find them with `search(...)`.")).toBe(true)
+    expect(line).not.toContain("plugin_0100")
+    expect(update(many, [...many, tool("plugin_9999", "Plugin.")])).toBeUndefined()
+    expect(update(many, many.slice(0, -1))).toBeUndefined()
+  })
+
+  test("names other top-level tools in registration order, so OpenCode's own come before plugins'", () => {
+    const tools = (
+      [
+        ["zeta_sync", 2],
+        ["acme_export", 3],
+        ["cd", 0],
+        ["generate_image", 1],
+      ] as const
+    ).map(([name, order]) => ({ ...tool(name, "Tool."), order }))
+    expect(listing(render(tools))).toBe(
+      "- Other top-level tools, not listed with signatures: cd, generate_image, zeta_sync, acme_export; find their arguments with `search(...)`.",
+    )
   })
 
   test("renders only the no-tools notice for an empty catalog", () => {
@@ -110,7 +132,7 @@ describe("CodeModeCatalog.build", () => {
         },
       ],
     }
-    const decoded = Schema.decodeUnknownSync(Schema.toCodecJson(CodeModeCatalog.Catalog))(legacy)
+    const decoded = decode(legacy)
     expect(listing(CodeModeInstructions.render(decoded))).toBe(
       [
         "- tools.read({}) // Read.",
@@ -118,28 +140,17 @@ describe("CodeModeCatalog.build", () => {
         "- github",
         "- opencode // Manage OpenCode.",
         "  - tools.opencode.session_create({}) // Create.",
-        "- Other top-level tools aren't listed here, including `classify`: find them with `search(...)`.",
+        "- Other top-level tools, not listed with signatures: classify; find their arguments with `search(...)`.",
       ].join("\n"),
     )
-    expect(Schema.decodeUnknownSync(Schema.toCodecJson(CodeModeCatalog.Catalog))({ total: 0, namespaces: [] })).toEqual(
-      {
-        header: CodeModeCatalog.header,
-        blocks: [],
-      },
-    )
+    expect(decode({ total: 0, namespaces: [] })).toEqual(CodeModeCatalog.build({ tools: [] }))
   })
 })
 
 describe("CodeModeInstructions.update", () => {
-  test("says nothing when only unpinned tools change", () => {
+  test("says nothing when unpinned tools change inside namespaces", () => {
     const github = namespace("github", [tool("get_issue", "Get an issue."), tool("search_code", "Search code.")])
     expect(update(world, [...world.filter((entry) => entry.name !== "github"), github])).toBeUndefined()
-    expect(update(world, [...world, tool("rally_sync", "Sync.")])).toBeUndefined()
-    expect(update(world, [...world, tool("cd", "Change directory.")])).toBe(
-      "The Code Mode tool catalog has changed.\n\n" +
-        "New or changed listings (each replaces an earlier listing of the same name):\n" +
-        "- Other top-level tools aren't listed here, including `cd`, `generate_image`: find them with `search(...)`.",
-    )
   })
 
   test("sends new and changed blocks as they are", () => {
@@ -156,6 +167,7 @@ describe("CodeModeInstructions.update", () => {
         "Manage OpenCode.",
       ),
       namespace("linear", [tool("issue", "Get an issue.")]),
+      tool("cd", "Change directory."),
     ]
     expect(update(world, current)).toBe(
       [
@@ -166,6 +178,7 @@ describe("CodeModeInstructions.update", () => {
           "  - tools.opencode.models({",
           "  id: string,",
           "}): Promise<string> // List models.",
+          "- Other top-level tools, not listed with signatures: approve_alert, cd, generate_image; find their arguments with `search(...)`.",
         ].join("\n"),
       ].join("\n\n"),
     )
@@ -173,25 +186,29 @@ describe("CodeModeInstructions.update", () => {
 
   test("names removed listings and folds a gone namespace's listings into it", () => {
     const current = [
-      tool("read", "Read a file."),
+      tool("approve_alert", "Approve an alert."),
       tool("generate_image", "Generate an image."),
       namespace("github", [tool("get_issue", "Get an issue.")]),
-      namespace("context-7", [
-        { ...pinned("context-7.resolve", "Resolve."), signature: 'tools["context-7"].resolve()' },
-      ]),
     ]
-    const previous = [...current.slice(0, 3), namespace("context-7", [pinned("context-7.resolve", "Resolve.")])]
-    expect(update(world, current)).toBe(
+    expect(update(world, [pinned("read", "Read a file."), ...current])).toBe(
+      "The Code Mode tool catalog has changed.\n\nNamespaces no longer available; do not use: `opencode`.",
+    )
+    expect(update(world, [tool("read", "Read a file."), ...current])).toBe(
       [
         "The Code Mode tool catalog has changed.",
-        'New or changed listings (each replaces an earlier listing of the same name):\n- context-7\n  - tools["context-7"].resolve() // Resolve.',
-        "No longer listed: tools.read. Before calling one, find it with `search(...)`; it may be gone.",
+        "New or changed listings (each replaces an earlier listing of the same name):\n- Other top-level tools, not listed with signatures: approve_alert, generate_image, read; find their arguments with `search(...)`.",
+        "No longer listed with a signature: tools.read. Before calling one, find it with `search(...)`; it may be gone.",
         "Namespaces no longer available; do not use: `opencode`.",
       ].join("\n\n"),
     )
-    expect(update(previous, [...previous.slice(0, 3), namespace("context-7", [tool("resolve", "Resolve.")])])).toBe(
+    const dashed = (pinnedTool: boolean) =>
+      namespace("context-7", [
+        { ...tool("resolve", "Resolve."), signature: 'tools["context-7"].resolve()', pinned: pinnedTool },
+        tool("query", "Query."),
+      ])
+    expect(update([dashed(true)], [dashed(false)])).toBe(
       "The Code Mode tool catalog has changed.\n\n" +
-        'No longer listed: tools["context-7"].resolve. Before calling one, find it with `search(...)`; it may be gone.',
+        'No longer listed with a signature: tools["context-7"].resolve. Before calling one, find it with `search(...)`; it may be gone.',
     )
     expect(
       update(
@@ -203,8 +220,7 @@ describe("CodeModeInstructions.update", () => {
 
   test("restates the whole catalog when its header changed or either side is empty", () => {
     const catalog = CodeModeCatalog.build({ tools: world })
-    const replaced = CodeModeInstructions.update({ ...catalog, header: "# Code Mode\n\nOlder wording." }, catalog)
-    expect(replaced).toBe(
+    expect(CodeModeInstructions.update(withHeader(catalog, "# Code Mode\n\nOlder wording."), catalog)).toBe(
       `The Code Mode tool catalog has changed. This catalog supersedes the previous Code Mode tool catalog.\n\n${render(world)}`,
     )
     expect(update([], world)).toContain("This catalog supersedes the previous Code Mode tool catalog.\n\n# Code Mode")
@@ -212,8 +228,8 @@ describe("CodeModeInstructions.update", () => {
   })
 })
 
-// What the model holds after reading a catalog and its updates: block text by id. Upserts are block texts verbatim and
-// removals name ids, so reading is a total inverse of rendering.
+// What the model holds after reading a catalog and its updates: block text by key. Upserts are block texts verbatim and
+// removals name keys, so reading is a total inverse of rendering.
 type Belief = Map<string, string>
 
 function idOf(line: string) {
@@ -221,7 +237,7 @@ function idOf(line: string) {
   if (tool !== undefined) return `tool:${path(tool)}`
   if (line.startsWith("- Other top-level tools")) return "other"
   const name = /^ {0,2}- ([\w.-]+)(?: \/\/|$)/.exec(line)?.[1]
-  if (name !== undefined) return `ns:${name}`
+  if (name !== undefined) return `namespace:${name}`
   throw new Error(`not a listing: ${line}`)
 }
 
@@ -251,15 +267,19 @@ function read(belief: Belief, text: string) {
     const [first, ...rest] = paragraph.split("\n")
     if (first === "New or changed listings (each replaces an earlier listing of the same name):")
       for (const [id, block] of blocks(rest)) belief.set(id, block)
-    if (first!.startsWith("No longer listed: "))
+    if (first!.startsWith("No longer listed with a signature: "))
       for (const match of first!.matchAll(/tools(?:\.[\w$]+|\["[^"]+"\])+/g)) {
         belief.delete(`tool:${path(match[0])}`)
-        belief.delete(`ns:${path(match[0])}`)
+        belief.delete(`namespace:${path(match[0])}`)
       }
     if (first!.startsWith("Namespaces no longer available"))
       for (const match of first!.matchAll(/`([^`]+)`/g))
         for (const id of [...belief.keys()])
-          if (id === `ns:${match[1]}` || id.startsWith(`ns:${match[1]}.`) || id.startsWith(`tool:${match[1]}.`))
+          if (
+            id === `namespace:${match[1]}` ||
+            id.startsWith(`namespace:${match[1]}.`) ||
+            id.startsWith(`tool:${match[1]}.`)
+          )
             belief.delete(id)
     if (first === "Every top-level Code Mode tool is now listed.") belief.delete("other")
   }
@@ -267,7 +287,18 @@ function read(belief: Belief, text: string) {
 
 const sorted = (belief: Belief) => [...belief].toSorted(([left], [right]) => (left < right ? -1 : 1))
 
-test("updates leave the model with exactly what a fresh catalog shows, for any sequence of changes", () => {
+/**
+ * The catalog's spec. For seeded random sequences of inventory changes (top-level and namespaced tools added, removed,
+ * renamed, pinned, unpinned, or with a new signature or description; namespaces and nested namespaces added, removed or
+ * redescribed; bursts past the name cap; an empty catalog; a header change; a client detaching and attaching again
+ * between two steps), at every step:
+ * 1. Reading the baseline and every update gives exactly the blocks a fresh render shows.
+ * 2. Rendering is readable back into the blocks it came from.
+ * 3. An update says something exactly when something visible changed.
+ * 4. Only pinned tools are shown with a signature.
+ * 5. Fewer than 10% of updates restate the whole catalog.
+ */
+test("catalog updates match a fresh catalog", () => {
   // A small deterministic PRNG keeps failures reproducible from the printed seed.
   const random = (seed: number) => () => {
     seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
@@ -318,7 +349,7 @@ test("updates leave the model with exactly what a fresh catalog shows, for any s
       ]),
     }
     let header = CodeModeCatalog.header
-    const build = () => ({ ...CodeModeCatalog.build({ tools: tools(root, "") }), header })
+    const build = () => withHeader(CodeModeCatalog.build({ tools: tools(root, "") }), header)
     let previous = build()
     const belief: Belief = new Map()
     read(belief, CodeModeInstructions.render(previous))
@@ -415,7 +446,7 @@ test("updates leave the model with exactly what a fresh catalog shows, for any s
         expect({ context, belief: sorted(belief) }).toEqual({ context, belief: sorted(fresh) })
         expect({ context, blocks: sorted(fresh) }).toEqual({
           context,
-          blocks: sorted(new Map(current.blocks.map((block) => [block.id, block.text]))),
+          blocks: sorted(new Map(current.blocks.map((block) => [CodeModeCatalog.key(block), block.text]))),
         })
         // Only pinned tools are shown with a signature.
         for (const [signature, listed] of expected)

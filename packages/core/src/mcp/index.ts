@@ -142,7 +142,9 @@ const advance = (entry: ServerEntry, transition: McpLifecycle.Transition) => {
 }
 
 const status = (entry: ServerEntry): Status =>
-  entry.phase._tag === "Idle" && entry.connection.client ? { status: "connected" } : McpLifecycle.offline(entry.phase)
+  entry.phase._tag === "Idle" && entry.connection.client
+    ? { status: "connected" }
+    : McpLifecycle.offline(entry.phase)
 
 // A client-hosted MCP server attached over a connection the client opened. Internal: never listed,
 // never reconciled against config, and removed entirely once its scope or connection closes.
@@ -459,6 +461,14 @@ export const layer = (options?: Options) =>
       const attached = new Map<ServerName, AttachedEntry[]>()
       // Attached clients whose last connection closed within DETACH_GRACE: still listed, but not callable.
       const departed = new Map<ServerName, AttachedEntry>()
+      // The attached connection that speaks for each client name: the newest live one, or one still in its grace.
+      const serving = () => [
+        ...Array.from(attached).flatMap(([server, stack]): Array<[ServerName, AttachedEntry]> => {
+          const top = stack.at(-1)
+          return top ? [[server, top]] : []
+        }),
+        ...departed,
+      ]
       // Serializes lifecycle operations per server. Anything taking this lock from a connection
       // callback must stay forked: lifecycle operations close scopes while holding it, firing onClose.
       const locks = KeyedMutex.makeUnsafe<ServerName>()
@@ -501,9 +511,7 @@ export const layer = (options?: Options) =>
                 }),
                 // Wake waiting subscriptions as soon as the server connects instead of sleeping out the backoff timer.
                 bus.subscribe(McpEvent.StatusChanged).pipe(
-                  Stream.filter(
-                    (event) => event.data.server === name && entries.get(name)?.connection.client !== undefined,
-                  ),
+                  Stream.filter((event) => event.data.server === name && entries.get(name)?.connection.client !== undefined),
                   Stream.runHead,
                   Effect.asVoid,
                 ),
@@ -882,9 +890,7 @@ export const layer = (options?: Options) =>
           (config.type === "remote" || environment.local === true)
         const base: Omit<McpConnection.Input, "endpointLoads" | "shared" | "spec"> = {
           authProvider: Effect.suspend(() =>
-            selectCredential(name, entry).pipe(
-              Effect.flatMap((credential) => connectProvider(name, entry, credential)),
-            ),
+            selectCredential(name, entry).pipe(Effect.flatMap((credential) => connectProvider(name, entry, credential))),
           ),
           elicitation,
           environment,
@@ -1362,10 +1368,7 @@ export const layer = (options?: Options) =>
         }),
         // Reads report what is connected now; servers still starting contribute once they publish a change.
         tools: Effect.fn("MCP.tools")(function* () {
-          const clients = [
-            ...Array.from(attached.values()).flatMap((stack) => stack.at(-1)?.tools ?? []),
-            ...Array.from(departed.values()).flatMap((entry) => entry.tools),
-          ]
+          const clients = serving().flatMap(([, entry]) => entry.tools)
           // Match callTool: an attached client's tool shadows a configured server's tool of the same name.
           const shadowed = new Set(clients.map((tool) => `${tool.server}\0${tool.name}`))
           return [
@@ -1447,20 +1450,13 @@ export const layer = (options?: Options) =>
         }),
         instructions: Effect.fn("MCP.instructions")(function* () {
           // An attached client's instructions speak for its name, as its tools do; the newest live one serves.
-          const clients = [
-            ...Array.from(attached).map(([server, stack]) => ({
-              server,
-              instructions: stack.at(-1)?.client.instructions,
-            })),
-            ...Array.from(departed).map(([server, entry]) => ({ server, instructions: entry.client.instructions })),
-          ].flatMap((client) =>
-            client.instructions ? [{ server: client.server, instructions: client.instructions }] : [],
+          const clients = serving().flatMap(([server, entry]) =>
+            entry.client.instructions ? [{ server, instructions: entry.client.instructions }] : [],
           )
           const replaced = new Set(clients.map((client) => client.server))
           return Array.from(entries)
             .flatMap(([server, entry]) => {
-              const instructions =
-                entry.connection.client?.instructions ?? McpLifecycle.retained(entry.phase)?.instructions
+              const instructions = entry.connection.client?.instructions ?? McpLifecycle.retained(entry.phase)?.instructions
               if (!instructions) return []
               return replaced.has(server) ? [] : [{ server, instructions }]
             })
