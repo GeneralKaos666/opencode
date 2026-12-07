@@ -45,12 +45,12 @@ describe("CodeModeInstructions", () => {
 
       // The empty notice never explained Code Mode, so the first tools restate the whole catalog.
       const added = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), initialized)
-      expect(added.text).toContain("This catalog supersedes the previous Code Mode tool catalog.")
-      expect(added.text).toContain("\n- notes")
+      expect(added.text).toContain("Code Mode catalog updated. This catalog replaces the previous one:\n\n# Code Mode")
+      expect(added.text).toContain("\n- notes (search for its tools)")
 
       expect(yield* readUpdate(CodeModeInstructions.make({ tools: [] }), { values: added.values })).toMatchObject({
         text:
-          "The Code Mode tool catalog has changed. This catalog supersedes the previous Code Mode tool catalog.\n\n" +
+          "Code Mode catalog updated. This catalog replaces the previous one:\n\n" +
           "No Code Mode tools are currently available. Later Code Mode catalog updates may add or remove tools. Do not call `execute` unless there is at least one available Code Mode tool.",
       })
     }),
@@ -60,20 +60,18 @@ describe("CodeModeInstructions", () => {
     Effect.gen(function* () {
       const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [notes()] }))
       expect(initialized.text).toContain(
-        "The tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool.",
+        "The tools and namespaces below, and `search`, cannot be called directly: they only work as JavaScript inside `execute`.",
       )
-      expect(initialized.text).toContain("## Code Mode tools (call only inside `execute`)\n\n- notes")
+      expect(initialized.text).toContain("## Namespaces\n\nA namespace is not a tool.")
       expect(initialized.text).not.toContain(echo.signature)
 
       const added = yield* readUpdate(CodeModeInstructions.make({ tools: [notes(), orders] }), initialized)
       expect(added.text).toBe(
-        "The Code Mode tool catalog has changed.\n\nNew or changed listings (each replaces an earlier listing of the same name):\n- orders",
+        "Code Mode catalog updated.\n\nAdded or updated namespaces (replaces any earlier entry):\n- orders (search for its tools)",
       )
 
       const removed = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), { values: added.values })
-      expect(removed.text).toBe(
-        "The Code Mode tool catalog has changed.\n\nNamespaces no longer available; do not use: `orders`.",
-      )
+      expect(removed.text).toBe("Code Mode catalog updated.\n\nNamespaces no longer available (do not call): `orders`.")
 
       expect(yield* readUpdate(CodeModeInstructions.make(), initialized)).toMatchObject({
         text: "The `execute` tool is no longer available. Permitted tools are now available as direct tool calls.",
@@ -86,14 +84,15 @@ describe("CodeModeInstructions", () => {
       const initialized = yield* readInitial(CodeModeInstructions.make({ tools: [notes()] }))
       const pinned = yield* readUpdate(CodeModeInstructions.make({ tools: [notes(true)] }), initialized)
       expect(pinned.text).toBe(
-        "The Code Mode tool catalog has changed.\n\n" +
-          "New or changed listings (each replaces an earlier listing of the same name):\n" +
-          `  - ${echo.signature} // ${echo.description}`,
+        "Code Mode catalog updated.\n\n" +
+          `Added or updated tools (replaces any earlier signature):\n- ${echo.signature} // ${echo.description}\n\n` +
+          "Added or updated namespaces (replaces any earlier entry):\n- notes",
       )
       const unpinned = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), pinned)
       expect(unpinned.text).toBe(
-        "The Code Mode tool catalog has changed.\n\n" +
-          "No longer listed with a signature: tools.notes.echo. Before calling one, find it with `search(...)`; it may be gone.",
+        "Code Mode catalog updated.\n\n" +
+          "Added or updated namespaces (replaces any earlier entry):\n- notes (search for its tools)\n\n" +
+          "Signatures removed (search before calling; the tool may be gone): tools.notes.echo.",
       )
     }),
   )
@@ -117,9 +116,9 @@ describe("CodeModeInstructions", () => {
         values: legacy.values,
       })
       expect((yield* readUpdate(CodeModeInstructions.make({ tools: [notes(true), orders] }), legacy)).text).toBe(
-        "The Code Mode tool catalog has changed.\n\n" +
-          "New or changed listings (each replaces an earlier listing of the same name):\n" +
-          `  - ${echo.signature} // ${echo.description}`,
+        "Code Mode catalog updated.\n\n" +
+          `Added or updated tools (replaces any earlier signature):\n- ${echo.signature} // ${echo.description}\n\n` +
+          "Added or updated namespaces (replaces any earlier entry):\n- notes",
       )
     }),
   )
@@ -209,7 +208,7 @@ describe("CodeModeInstructions", () => {
         }),
       )
 
-      expect(initialized.text).toContain("- tools // Project utilities")
+      expect(initialized.text).toContain("- tools // Project utilities (search for its tools)")
       expect(reordered.changed).toBe(false)
       expect(reordered.text).toBe("")
     }).pipe(Effect.provide(layer))

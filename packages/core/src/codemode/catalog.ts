@@ -49,13 +49,11 @@ export const key = (block: Block) => (block._tag === "other" ? "other" : `${bloc
 // prettier-ignore
 export const header = `# Code Mode
 
-The tools listed below, and \`search\`, cannot be called directly: they only work as JavaScript inside the \`execute\` tool. Every other tool you have is a normal tool call: call it directly, never inside \`execute\`.
+The tools and namespaces below, and \`search\`, cannot be called directly: they only work as JavaScript inside \`execute\`. Every other tool you have is a normal tool call: call it directly, never inside \`execute\`.
 
-Code Mode tools live on the global \`tools\` object. Pinned tools are listed with their signatures; namespaces are listed without their other tools. Before calling an unlisted tool, or saying you can't do something, find it with \`search(...)\`. Call a result exactly as its \`path\` says, for example \`await tools.ns.tool_name({ ... })\`. Do not guess names or arguments.
+Tools with signatures below are ready to call on \`tools\` with \`await\`. For any other tool (standalone tools without signatures, or tools in a namespace) call \`search(...)\` first and use the exact \`path\` and \`signature\` it returns, for example \`await tools.github.get_issue({ ... })\`. Search before saying you can't do something. Never guess names or arguments.
 
-- ${searchSignature}
-
-## Code Mode tools (call only inside \`execute\`)`
+- ${searchSignature}`
 
 export function build(inventory: Inventory): Catalog {
   const entries = inventory.tools.toSorted(byName)
@@ -64,13 +62,13 @@ export function build(inventory: Inventory): Catalog {
     header,
     blocks: [
       ...tools.flatMap((tool) => (tool.pinned ? [listing("tool", [tool.name], tool.signature, tool.description)] : [])),
-      ...entries.flatMap((entry) => (entry.type === "namespace" ? namespaceBlocks(entry, []) : [])),
       ...other(
         tools
           .filter((tool) => !tool.pinned)
           .toSorted((left, right) => (left.order ?? 0) - (right.order ?? 0))
           .map((tool) => tool.name),
       ),
+      ...entries.flatMap((entry) => (entry.type === "namespace" ? namespaceBlocks(entry, []) : [])),
     ],
   })
 }
@@ -80,8 +78,8 @@ function namespaceBlocks(namespace: Namespace, parent: ReadonlyArray<string>): R
   const path = [...parent, namespace.name]
   // Nested namespaces fold into their top-level one unless they describe themselves.
   const own =
-    parent.length === 0 || (namespace.description?.trim() ?? "") !== ""
-      ? [listing("namespace", path, path.join("."), namespace.description)]
+    parent.length === 0 || described(namespace)
+      ? [listing("namespace", path, path.join("."), namespace.description, more(folded(namespace)))]
       : []
   return [
     ...own,
@@ -97,20 +95,38 @@ function namespaceBlocks(namespace: Namespace, parent: ReadonlyArray<string>): R
   ]
 }
 
+const described = (namespace: Namespace) => (namespace.description?.trim() ?? "") !== ""
+
 function hasTools(namespace: Namespace): boolean {
   return namespace.tools.some((entry) => entry.type === "tool" || hasTools(entry))
 }
 
-// Top-level entries start the line and everything inside a namespace sits one level under it, with the description's
-// further lines continuing under the first.
-function listing(tag: "tool" | "namespace", path: ReadonlyArray<string>, head: string, description?: string): Block {
-  const indent = path.length === 1 ? "" : "  "
+// A namespace's own tools, with those of the nested namespaces that fold into it.
+function folded(namespace: Namespace): ReadonlyArray<Tool> {
+  return namespace.tools.flatMap((entry) => (entry.type === "tool" ? [entry] : described(entry) ? [] : folded(entry)))
+}
+
+// Whether a namespace has tools the catalog doesn't show, without counting them, so it changes only when that flips.
+function more(tools: ReadonlyArray<{ readonly pinned?: boolean }>) {
+  if (tools.every((tool) => tool.pinned)) return ""
+  return tools.some((tool) => tool.pinned) ? " (more: search)" : " (search for its tools)"
+}
+
+// Everything inside a namespace sits one level under it, with the description's further lines continuing under the
+// first.
+function listing(
+  tag: "tool" | "namespace",
+  path: ReadonlyArray<string>,
+  head: string,
+  description?: string,
+  suffix = "",
+): Block {
   const [first = "", ...rest] = (description ?? "").trim().split("\n")
   const text = [
-    first.length === 0 ? `${indent}- ${head}` : `${indent}- ${head} // ${first.trimEnd()}`,
-    ...rest.map((line) => `${indent}  // ${line}`.trimEnd()),
+    `- ${head}${first.length === 0 ? "" : ` // ${first.trimEnd()}`}${suffix}`,
+    ...rest.map((line) => `  // ${line}`.trimEnd()),
   ].join("\n")
-  return { _tag: tag, path, text }
+  return { _tag: tag, path, text: path.length === 1 ? text : text.replace(/^/gm, "  ") }
 }
 
 // The first in registration order, so OpenCode's own stay ahead of the cap, shown sorted by name so a change in load
@@ -121,11 +137,10 @@ const NAMES = 100
 function other(unpinned: ReadonlyArray<string>): ReadonlyArray<Block> {
   if (unpinned.length === 0) return []
   const names = unpinned.slice(0, NAMES).toSorted().join(", ")
-  const tail = unpinned.length > NAMES ? " and more: find them" : "; find their arguments"
   return [
     {
       _tag: "other",
-      text: `- Other top-level tools, not listed with signatures: ${names}${tail} with \`search(...)\`.`,
+      text: `Standalone tools without signatures (call \`search(...)\` first): ${names}${unpinned.length > NAMES ? ", and more" : ""}.`,
     },
   ]
 }
@@ -161,17 +176,30 @@ function fromLegacy(legacy: typeof Legacy.Type): Catalog {
             text: entry.line.replace(/^ {2}(-| {2}\/\/)/gm, "$1"),
           }),
         ),
-      ...legacy.namespaces
-        .filter((namespace) => !single(namespace))
-        .flatMap((namespace) => [
-          listing("namespace", [namespace.name], namespace.name, namespace.description),
-          ...namespace.entries.map((entry): Block => ({ _tag: "tool", path: entry.path.split("."), text: entry.line })),
-        ]),
       ...other(
         legacy.namespaces
           .filter((namespace) => single(namespace) && namespace.entries.length === 0)
           .map((namespace) => namespace.name),
       ),
+      ...legacy.namespaces
+        .filter((namespace) => !single(namespace))
+        .flatMap((namespace) => [
+          listing(
+            "namespace",
+            [namespace.name],
+            namespace.name,
+            namespace.description,
+            more(namespace.tools.map((tool) => ({ pinned: namespace.entries.some((entry) => entry.path === tool) }))),
+          ),
+          // Signature lines move under the listing; its description lines already are.
+          ...namespace.entries.map(
+            (entry): Block => ({
+              _tag: "tool",
+              path: entry.path.split("."),
+              text: entry.line.replace(/\n(?! {4}\/\/)/g, "\n  "),
+            }),
+          ),
+        ]),
     ],
   })
 }

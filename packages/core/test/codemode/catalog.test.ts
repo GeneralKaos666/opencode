@@ -36,8 +36,8 @@ const update = (previous: CodeModeCatalog.Inventory["tools"], current: CodeModeC
 const decode = Schema.decodeUnknownSync(Schema.toCodecJson(CodeModeCatalog.Catalog))
 // A stored catalog with another header, as one written by an earlier release.
 const withHeader = (catalog: CodeModeCatalog.Catalog, header: string) => decode({ ...catalog, header })
-const marker = "## Code Mode tools (call only inside `execute`)\n\n"
-const listing = (text: string) => text.slice(text.indexOf(marker) + marker.length)
+// Everything after the header and its `search` signature.
+const listing = (text: string) => text.slice(text.indexOf("\n\n## ") + 2)
 
 const world = [
   pinned("read", "Read a file."),
@@ -58,42 +58,63 @@ const world = [
 ]
 
 describe("CodeModeCatalog.build", () => {
-  test("lists pinned tools with signatures, namespaces with their full descriptions, and other top-level tools by name", () => {
+  test("lists tools with signatures, standalone tools by name, and namespaces with their descriptions", () => {
     expect(listing(render(world))).toBe(
       [
+        "## Tools",
+        "",
         "- tools.read({",
         "  id: string,",
         "}): Promise<string> // Read a file.",
-        "- github",
-        "- opencode // Manage OpenCode.",
+        "Standalone tools without signatures (call `search(...)` first): approve_alert, generate_image.",
+        "",
+        "## Namespaces",
+        "",
+        "A namespace is not a tool. Call `search({ namespace })` to find its tools.",
+        "- github (search for its tools)",
+        "- opencode // Manage OpenCode. (more: search)",
         "  - tools.opencode.session.move({",
-        "  id: string,",
-        "}): Promise<string> // Move a session.",
+        "    id: string,",
+        "  }): Promise<string> // Move a session.",
         "  - tools.opencode.session_create({",
-        "  id: string,",
-        "}): Promise<string> // Create a session.",
+        "    id: string,",
+        "  }): Promise<string> // Create a session.",
         "    // Returns its ID.",
-        "  - opencode.worktree // Worktree tools.",
-        "- Other top-level tools, not listed with signatures: approve_alert, generate_image; find their arguments with `search(...)`.",
+        "  - opencode.worktree // Worktree tools. (search for its tools)",
       ].join("\n"),
     )
-    expect(render(world)).not.toContain("get_issue")
-    expect(render(world)).not.toContain("browser")
+    expect(listing(render(world))).not.toContain("get_issue")
+    expect(listing(render(world))).not.toContain("browser")
+    expect(listing(render([namespace("github", [pinned("github.get_issue", "Get an issue.")])]))).toBe(
+      [
+        "## Namespaces",
+        "",
+        "A namespace is not a tool. Call `search({ namespace })` to find its tools.",
+        "- github",
+        "  - tools.github.get_issue({",
+        "    id: string,",
+        "  }): Promise<string> // Get an issue.",
+      ].join("\n"),
+    )
   })
 
-  test("names at most 100 other top-level tools, so changes past them send nothing", () => {
+  test("names at most 100 standalone tools, so changes past them send nothing", () => {
     const many = Array.from({ length: 1_000 }, (_, index) =>
       tool(`plugin_${String(index).padStart(4, "0")}`, "Plugin."),
     )
     const line = listing(render(many))
-    expect(line.startsWith("- Other top-level tools, not listed with signatures: plugin_0000, plugin_0001,")).toBe(true)
-    expect(line.endsWith("plugin_0099 and more: find them with `search(...)`.")).toBe(true)
+    expect(
+      line.startsWith(
+        "## Tools\n\nStandalone tools without signatures (call `search(...)` first): plugin_0000, plugin_0001,",
+      ),
+    ).toBe(true)
+    expect(line.endsWith("plugin_0099, and more.")).toBe(true)
     expect(line).not.toContain("plugin_0100")
     expect(update(many, [...many, tool("plugin_9999", "Plugin.")])).toBeUndefined()
     expect(update(many, many.slice(0, -1))).toBeUndefined()
   })
 
-  test("keeps the first-registered top-level tools within the cap, named in an order that doesn't depend on load order", () => {
+  test("keeps the first-registered standalone tools within the cap, named in an order that doesn't depend on load order", () => {
     const plugins = Array.from({ length: 100 }, (_, index) => ({
       ...tool(`a_plugin_${String(index).padStart(3, "0")}`, "Plugin."),
       order: 10 + index,
@@ -103,7 +124,7 @@ describe("CodeModeCatalog.build", () => {
       { ...tool("cd", "Change directory."), order: 0 },
     ]
     const line = listing(render([...plugins, ...builtins]))
-    expect(line).toContain("a_plugin_097, cd, generate_image and more")
+    expect(line).toContain("a_plugin_097, cd, generate_image, and more.")
     expect(line).not.toContain("a_plugin_098")
     // Under the cap, plugins loading in another order sends nothing. Past it, a new order can change which names fit.
     const few = [...plugins.slice(0, 50), ...builtins]
@@ -131,24 +152,39 @@ describe("CodeModeCatalog.build", () => {
           name: "opencode",
           description: "Manage OpenCode.",
           tools: ["opencode.models", "opencode.session_create"],
-          entries: [{ path: "opencode.session_create", line: "  - tools.opencode.session_create({}) // Create." }],
+          entries: [
+            {
+              path: "opencode.session_create",
+              line: "  - tools.opencode.session_create({\n  id: string,\n}) // Create.\n    // More.",
+            },
+          ],
         },
         {
           name: "read",
           tools: ["read"],
-          entries: [{ path: "read", line: "  - tools.read({}) // Read.\n    // More." }],
+          entries: [{ path: "read", line: "  - tools.read({\n  path: string,\n}) // Read.\n    // More." }],
         },
       ],
     }
-    const decoded = decode(legacy)
-    expect(listing(CodeModeInstructions.render(decoded))).toBe(
+    expect(listing(CodeModeInstructions.render(decode(legacy)))).toBe(
       [
-        "- tools.read({}) // Read.",
+        "## Tools",
+        "",
+        "- tools.read({",
+        "  path: string,",
+        "}) // Read.",
         "  // More.",
-        "- github",
-        "- opencode // Manage OpenCode.",
-        "  - tools.opencode.session_create({}) // Create.",
-        "- Other top-level tools, not listed with signatures: classify; find their arguments with `search(...)`.",
+        "Standalone tools without signatures (call `search(...)` first): classify.",
+        "",
+        "## Namespaces",
+        "",
+        "A namespace is not a tool. Call `search({ namespace })` to find its tools.",
+        "- github (search for its tools)",
+        "- opencode // Manage OpenCode. (more: search)",
+        "  - tools.opencode.session_create({",
+        "    id: string,",
+        "  }) // Create.",
+        "    // More.",
       ].join("\n"),
     )
     expect(decode({ total: 0, namespaces: [] })).toEqual(CodeModeCatalog.build({ tools: [] }))
@@ -156,12 +192,12 @@ describe("CodeModeCatalog.build", () => {
 })
 
 describe("CodeModeInstructions.update", () => {
-  test("says nothing when unpinned tools change inside namespaces", () => {
+  test("says nothing when unpinned tools change inside namespaces that already have some", () => {
     const github = namespace("github", [tool("get_issue", "Get an issue."), tool("search_code", "Search code.")])
     expect(update(world, [...world.filter((entry) => entry.name !== "github"), github])).toBeUndefined()
   })
 
-  test("sends new and changed blocks as they are", () => {
+  test("sends new and changed blocks grouped by kind, outside the namespace they sit under", () => {
     const current = [
       ...world.filter((entry) => entry.name !== "opencode"),
       namespace(
@@ -179,35 +215,62 @@ describe("CodeModeInstructions.update", () => {
     ]
     expect(update(world, current)).toBe(
       [
-        "The Code Mode tool catalog has changed.",
+        "Code Mode catalog updated.",
         [
-          "New or changed listings (each replaces an earlier listing of the same name):",
-          "- linear",
-          "  - tools.opencode.models({",
+          "Added or updated tools (replaces any earlier signature):",
+          "- tools.opencode.models({",
           "  id: string,",
           "}): Promise<string> // List models.",
-          "- Other top-level tools, not listed with signatures: approve_alert, cd, generate_image; find their arguments with `search(...)`.",
         ].join("\n"),
+        "Added or updated namespaces (replaces any earlier entry):\n- linear (search for its tools)\n- opencode // Manage OpenCode.",
+        "Standalone tools without signatures (call `search(...)` first): approve_alert, cd, generate_image.",
       ].join("\n\n"),
     )
   })
 
-  test("names removed listings and folds a gone namespace's listings into it", () => {
+  test("marks a namespace whose tools stop all being shown, and back", () => {
+    const github = (shown: boolean) => [
+      namespace("github", [
+        { ...pinned("github.get_issue", "Get an issue."), pinned: shown },
+        pinned("github.create", "Create."),
+      ]),
+    ]
+    expect(update(github(true), github(false))).toBe(
+      [
+        "Code Mode catalog updated.",
+        "Added or updated namespaces (replaces any earlier entry):\n- github (more: search)",
+        "Signatures removed (search before calling; the tool may be gone): tools.github.get_issue.",
+      ].join("\n\n"),
+    )
+    expect(update(github(false), github(true))).toEndWith(
+      "Added or updated namespaces (replaces any earlier entry):\n- github",
+    )
+  })
+
+  test("names removed listings and folds a gone namespace's listings into it, nested ones included", () => {
     const current = [
       tool("approve_alert", "Approve an alert."),
       tool("generate_image", "Generate an image."),
       namespace("github", [tool("get_issue", "Get an issue.")]),
     ]
     expect(update(world, [pinned("read", "Read a file."), ...current])).toBe(
-      "The Code Mode tool catalog has changed.\n\nNamespaces no longer available; do not use: `opencode`.",
+      "Code Mode catalog updated.\n\nNamespaces no longer available (do not call): `opencode`.",
     )
     expect(update(world, [tool("read", "Read a file."), ...current])).toBe(
       [
-        "The Code Mode tool catalog has changed.",
-        "New or changed listings (each replaces an earlier listing of the same name):\n- Other top-level tools, not listed with signatures: approve_alert, generate_image, read; find their arguments with `search(...)`.",
-        "No longer listed with a signature: tools.read. Before calling one, find it with `search(...)`; it may be gone.",
-        "Namespaces no longer available; do not use: `opencode`.",
+        "Code Mode catalog updated.",
+        "Standalone tools without signatures (call `search(...)` first): approve_alert, generate_image, read.",
+        "Signatures removed (search before calling; the tool may be gone): tools.read.",
+        "Namespaces no longer available (do not call): `opencode`.",
       ].join("\n\n"),
+    )
+    const withoutWorktree = world.map((entry) =>
+      entry.name === "opencode" && entry.type === "namespace"
+        ? { ...entry, tools: entry.tools.filter((item) => item.name !== "worktree") }
+        : entry,
+    )
+    expect(update(world, withoutWorktree)).toBe(
+      "Code Mode catalog updated.\n\nNamespaces no longer available (do not call): `opencode.worktree`.",
     )
     const dashed = (pinnedTool: boolean) =>
       namespace("context-7", [
@@ -215,36 +278,37 @@ describe("CodeModeInstructions.update", () => {
         tool("query", "Query."),
       ])
     expect(update([dashed(true)], [dashed(false)])).toBe(
-      "The Code Mode tool catalog has changed.\n\n" +
-        'No longer listed with a signature: tools["context-7"].resolve. Before calling one, find it with `search(...)`; it may be gone.',
+      "Code Mode catalog updated.\n\n" +
+        "Added or updated namespaces (replaces any earlier entry):\n- context-7 (search for its tools)\n\n" +
+        'Signatures removed (search before calling; the tool may be gone): tools["context-7"].resolve.',
     )
     expect(
       update(
         world,
         world.filter((entry) => entry.type === "namespace"),
       ),
-    ).toContain("Every top-level Code Mode tool is now listed.")
+    ).toContain("Standalone tools without signatures: none.")
   })
 
   test("restates the whole catalog when its header changed or either side is empty", () => {
     const catalog = CodeModeCatalog.build({ tools: world })
     expect(CodeModeInstructions.update(withHeader(catalog, "# Code Mode\n\nOlder wording."), catalog)).toBe(
-      `The Code Mode tool catalog has changed. This catalog supersedes the previous Code Mode tool catalog.\n\n${render(world)}`,
+      `Code Mode catalog updated. This catalog replaces the previous one:\n\n${render(world)}`,
     )
-    expect(update([], world)).toContain("This catalog supersedes the previous Code Mode tool catalog.\n\n# Code Mode")
+    expect(update([], world)).toContain("This catalog replaces the previous one:\n\n# Code Mode")
     expect(update(world, [])).toContain("No Code Mode tools are currently available.")
   })
 })
 
-// What the model holds after reading a catalog and its updates: block text by key. Upserts are block texts verbatim and
-// removals name keys, so reading is a total inverse of rendering.
+// What the model holds after reading a catalog and its updates: block text by key. Upserts are block texts (sent one
+// level up when they sit under a namespace) and removals name keys, so reading is a total inverse of rendering.
 type Belief = Map<string, string>
 
-function idOf(line: string) {
+function keyOf(line: string) {
   const tool = /^ {0,2}- (tools(?:\.[\w$]+|\["[^"]+"\])+)\(/.exec(line)?.[1]
   if (tool !== undefined) return `tool:${path(tool)}`
-  if (line.startsWith("- Other top-level tools")) return "other"
-  const name = /^ {0,2}- ([\w.-]+)(?: \/\/|$)/.exec(line)?.[1]
+  if (line.startsWith("Standalone tools without signatures (call")) return "other"
+  const name = /^ {0,2}- ([\w.-]+)(?: \/\/| \(|$)/.exec(line)?.[1]
   if (name !== undefined) return `namespace:${name}`
   throw new Error(`not a listing: ${line}`)
 }
@@ -253,43 +317,49 @@ function path(expression: string) {
   return [...expression.matchAll(/\.([\w$]+)|\["([^"]+)"\]/g)].map((match) => match[1] ?? match[2]).join(".")
 }
 
-function blocks(lines: ReadonlyArray<string>) {
+const starts = (line: string) => /^ {0,2}- /.test(line) || line.startsWith("Standalone tools without signatures (call")
+
+function blocks(lines: ReadonlyArray<string>, indented: boolean) {
   const result: Array<[string, string]> = []
   for (const line of lines) {
-    if (/^ {0,2}- /.test(line)) result.push([idOf(line), line])
+    if (starts(line)) result.push([keyOf(line), line])
     else if (result.length === 0) throw new Error(`no listing before: ${JSON.stringify(lines)}`)
     else result[result.length - 1]![1] += `\n${line}`
   }
-  return result
+  // Updates send nested blocks one level up; the catalog shows them under their namespace.
+  return result.map(([key, text]): [string, string] => [
+    key,
+    !indented && key !== "other" && key.slice(key.indexOf(":") + 1).includes(".") ? text.replace(/^/gm, "  ") : text,
+  ])
 }
 
 function read(belief: Belief, text: string) {
   if (text === "") return
   if (text.includes("No Code Mode tools are currently available")) return belief.clear()
-  if (text.includes(marker)) {
+  if (text.startsWith("# Code Mode") || text.includes("This catalog replaces the previous one:")) {
     belief.clear()
-    for (const [id, block] of blocks(listing(text).split("\n"))) belief.set(id, block)
+    const lines = listing(text)
+      .split("\n")
+      .filter((line) => line !== "" && !line.startsWith("## ") && !line.startsWith("A namespace is not a tool."))
+    for (const [key, block] of blocks(lines, true)) belief.set(key, block)
     return
   }
   for (const paragraph of text.split("\n\n")) {
-    const [first, ...rest] = paragraph.split("\n")
-    if (first === "New or changed listings (each replaces an earlier listing of the same name):")
-      for (const [id, block] of blocks(rest)) belief.set(id, block)
-    if (first!.startsWith("No longer listed with a signature: "))
-      for (const match of first!.matchAll(/tools(?:\.[\w$]+|\["[^"]+"\])+/g)) {
-        belief.delete(`tool:${path(match[0])}`)
-        belief.delete(`namespace:${path(match[0])}`)
-      }
-    if (first!.startsWith("Namespaces no longer available"))
-      for (const match of first!.matchAll(/`([^`]+)`/g))
-        for (const id of [...belief.keys()])
+    const [first = "", ...rest] = paragraph.split("\n")
+    if (first.startsWith("Added or updated")) for (const [key, block] of blocks(rest, false)) belief.set(key, block)
+    if (first.startsWith("Standalone tools without signatures (call")) belief.set("other", paragraph)
+    if (first === "Standalone tools without signatures: none.") belief.delete("other")
+    if (first.startsWith("Signatures removed"))
+      for (const match of first.matchAll(/tools(?:\.[\w$]+|\["[^"]+"\])+/g)) belief.delete(`tool:${path(match[0])}`)
+    if (first.startsWith("Namespaces no longer available"))
+      for (const match of first.matchAll(/`([^`]+)`/g))
+        for (const key of [...belief.keys()])
           if (
-            id === `namespace:${match[1]}` ||
-            id.startsWith(`namespace:${match[1]}.`) ||
-            id.startsWith(`tool:${match[1]}.`)
+            key === `namespace:${match[1]}` ||
+            key.startsWith(`namespace:${match[1]}.`) ||
+            key.startsWith(`tool:${match[1]}.`)
           )
-            belief.delete(id)
-    if (first === "Every top-level Code Mode tool is now listed.") belief.delete("other")
+            belief.delete(key)
   }
 }
 
@@ -304,7 +374,8 @@ const sorted = (belief: Belief) => [...belief].toSorted(([left], [right]) => (le
  * 2. Rendering is readable back into the blocks it came from.
  * 3. An update says something exactly when something visible changed.
  * 4. Only pinned tools are shown with a signature.
- * 5. Fewer than 10% of updates restate the whole catalog.
+ * 5. A namespace is marked exactly when some of its tools aren't shown.
+ * 6. Fewer than 10% of updates restate the whole catalog.
  */
 test("catalog updates match a fresh catalog", () => {
   // A small deterministic PRNG keeps failures reproducible from the printed seed.
@@ -331,11 +402,24 @@ test("catalog updates match a fresh catalog", () => {
   ]
   const signatures = (space: Space, parent: string): ReadonlyArray<[string, boolean]> => [
     ...[...space.tools].map(([key, item]): [string, boolean] => [
-      `${toolExpression(`${parent}${key}`)}({\n  v${item.version}:`,
+      `- ${toolExpression(`${parent}${key}`)}({`,
       item.pinned,
     ]),
     ...[...space.nested].flatMap(([key, nested]) => signatures(nested, `${parent}${key}.`)),
   ]
+  // Each listed namespace, and whether some of its own tools (or those of nested ones folded into it) aren't shown.
+  const has = (space: Space): boolean => space.tools.size > 0 || [...space.nested.values()].some(has)
+  const folded = (space: Space): ReadonlyArray<State> => [
+    ...space.tools.values(),
+    ...[...space.nested.values()].flatMap((nested) => (nested.description ? [] : folded(nested))),
+  ]
+  const markers = (space: Space, parent: string): ReadonlyArray<[string, boolean]> =>
+    [...space.nested].flatMap(([key, nested]) => [
+      ...(has(nested) && (parent === "" || nested.description)
+        ? [[`${parent}${key}`, folded(nested).some((item) => !item.pinned)] as [string, boolean]]
+        : []),
+      ...markers(nested, `${parent}${key}.`),
+    ])
   const counts = { replacements: 0, updates: 0, steps: 0 }
   for (const seed of Array.from({ length: 300 }, (_, index) => index + 1)) {
     const next = random(seed)
@@ -427,9 +511,9 @@ test("catalog updates match a fresh catalog", () => {
       const detached = change === "detach" ? root.nested.get(top) : undefined
       if (detached !== undefined) root.nested.delete(top)
 
-      const snapshot = () => ({ current: build(), expected: signatures(root, "") })
+      const snapshot = () => ({ current: build(), expected: signatures(root, ""), marked: markers(root, "") })
       const steps = detached === undefined ? [snapshot()] : [snapshot(), (root.nested.set(top, detached), snapshot())]
-      for (const { current, expected } of steps) {
+      for (const { current, expected, marked } of steps) {
         const context = `seed ${seed}, step ${step}, ${change} ${top}.${name}`
         const text = CodeModeInstructions.update(previous, current)
         const same =
@@ -445,7 +529,7 @@ test("catalog updates match a fresh catalog", () => {
           previous.header === current.header
         ) {
           counts.updates += 1
-          if (text.includes("supersedes the previous Code Mode tool catalog")) counts.replacements += 1
+          if (text.includes("This catalog replaces the previous one:")) counts.replacements += 1
         }
         read(belief, text ?? "")
         const fresh: Belief = new Map()
@@ -457,6 +541,16 @@ test("catalog updates match a fresh catalog", () => {
           blocks: sorted(new Map(current.blocks.map((block) => [CodeModeCatalog.key(block), block.text]))),
         })
         // Only pinned tools are shown with a signature.
+        for (const [name, hidden] of marked) {
+          const line = rendered
+            .split("\n")
+            .find((item) => new RegExp(`^ {0,2}- ${name.replace(/\./g, "\\.")}( |$)`).test(item))
+          expect({ context, name, hidden: /\((more: search|search for its tools)\)$/.test(line ?? "") }).toEqual({
+            context,
+            name,
+            hidden,
+          })
+        }
         for (const [signature, listed] of expected)
           expect({ context, signature, listed: rendered.includes(signature) }).toEqual({ context, signature, listed })
         previous = current

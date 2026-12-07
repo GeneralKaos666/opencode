@@ -2731,15 +2731,15 @@ describe("SessionRunnerLLM", () => {
     const catalogOf = (request: LLMRequest | undefined) =>
       request?.system.map((part) => part.text).find((text) => text.includes("# Code Mode")) ?? ""
     const updates = (request: LLMRequest | undefined) =>
-      request ? systemTexts(request).filter((text) => text.startsWith("The Code Mode tool catalog has changed")) : []
+      request ? systemTexts(request).filter((text) => text.startsWith("Code Mode catalog updated")) : []
     yield* register("alpha", 12)
     yield* s.runPrompt("First")
-    expect(catalogOf(s.requests.at(-1))).toContain("`)\n\n- alpha\n")
+    expect(catalogOf(s.requests.at(-1))).toContain("\n- alpha (search for its tools)\n")
 
     const beta = yield* register("beta", 1)
     yield* s.runPrompt("Second")
     expect(updates(s.requests.at(-1))).toEqual([
-      "The Code Mode tool catalog has changed.\n\nNew or changed listings (each replaces an earlier listing of the same name):\n- beta",
+      "Code Mode catalog updated.\n\nAdded or updated namespaces (replaces any earlier entry):\n- beta (search for its tools)",
     ])
     // The next step rebuilds the same catalog and has nothing to say.
     yield* s.runPrompt("Again")
@@ -2748,7 +2748,7 @@ describe("SessionRunnerLLM", () => {
     yield* Scope.close(beta, Exit.void)
     yield* s.runPrompt("Third")
     expect(updates(s.requests.at(-1)).at(-1)).toBe(
-      "The Code Mode tool catalog has changed.\n\nNamespaces no longer available; do not use: `beta`.",
+      "Code Mode catalog updated.\n\nNamespaces no longer available (do not call): `beta`.",
     )
 
     // A tool the catalog doesn't list changes nothing the model sees.
@@ -2761,7 +2761,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.session.compact({ sessionID })
     yield* s.resume
     const latest = yield* s.runPrompt("Fifth")
-    expect(catalogOf(s.requests.at(-1))).toContain("`)\n\n- alpha\n")
+    expect(catalogOf(s.requests.at(-1))).toContain("\n- alpha (search for its tools)\n")
     expect(catalogOf(s.requests.at(-1))).not.toContain("- beta")
     expect(updates(s.requests.at(-1))).toEqual([])
 
@@ -2769,7 +2769,7 @@ describe("SessionRunnerLLM", () => {
     const forked = yield* s.session.fork({ sessionID, before: latest.id })
     yield* s.session.prompt({ sessionID: forked.id, text: "Forked", resume: false })
     yield* s.session.resume(forked.id)
-    expect(catalogOf(s.requests.at(-1))).toContain("`)\n\n- alpha\n")
+    expect(catalogOf(s.requests.at(-1))).toContain("\n- alpha (search for its tools)\n")
     expect(updates(s.requests.at(-1))).toEqual([])
   })
 
