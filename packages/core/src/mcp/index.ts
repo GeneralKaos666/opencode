@@ -1109,6 +1109,11 @@ export const layer = (options?: Options) =>
         const next = remaining.at(-1)
         if (!next) {
           attached.delete(name)
+          // A configured server of the same name takes its name back at once, so listing and calls agree.
+          if (entries.has(name)) {
+            yield* Scope.close(entry.scope, Exit.void)
+            return yield* bus.publish(McpEvent.ToolsChanged, { server: name })
+          }
           departed.set(name, entry)
           yield* Scope.close(entry.scope, Exit.void)
           fork(
@@ -1412,7 +1417,7 @@ export const layer = (options?: Options) =>
           const client = attached.get(server)?.at(-1)
           if (client && (client.tools.some((tool) => tool.name === input.name) || !entries.has(server)))
             return yield* call(client.client).pipe(failed("client"))
-          if (departed.has(server) && !entries.has(server))
+          if (departed.has(server))
             return yield* new ToolCallError({
               server,
               tool: input.name,
