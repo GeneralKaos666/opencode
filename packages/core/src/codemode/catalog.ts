@@ -113,13 +113,14 @@ function listing(tag: "tool" | "namespace", path: ReadonlyArray<string>, head: s
   return { _tag: tag, path, text }
 }
 
-// In registration order, about 4-7 tokens a name, so at most ~700 tokens however many top-level tools there are. Names
-// past the cap aren't shown, so adding or removing one of them changes nothing.
+// The first in registration order, so OpenCode's own stay ahead of the cap, shown sorted by name so a change in load
+// order alone changes nothing. About 4-7 tokens a name: at most ~700 tokens however many top-level tools there are, and
+// adding or removing a tool past the cap changes nothing.
 const NAMES = 100
 
 function other(unpinned: ReadonlyArray<string>): ReadonlyArray<Block> {
   if (unpinned.length === 0) return []
-  const names = unpinned.slice(0, NAMES).join(", ")
+  const names = unpinned.slice(0, NAMES).toSorted().join(", ")
   const tail = unpinned.length > NAMES ? " and more: find them" : "; find their arguments"
   return [
     {

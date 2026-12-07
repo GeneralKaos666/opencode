@@ -93,18 +93,26 @@ describe("CodeModeCatalog.build", () => {
     expect(update(many, many.slice(0, -1))).toBeUndefined()
   })
 
-  test("names other top-level tools in registration order, so OpenCode's own come before plugins'", () => {
-    const tools = (
-      [
-        ["zeta_sync", 2],
-        ["acme_export", 3],
-        ["cd", 0],
-        ["generate_image", 1],
-      ] as const
-    ).map(([name, order]) => ({ ...tool(name, "Tool."), order }))
-    expect(listing(render(tools))).toBe(
-      "- Other top-level tools, not listed with signatures: cd, generate_image, zeta_sync, acme_export; find their arguments with `search(...)`.",
-    )
+  test("keeps the first-registered top-level tools within the cap, named in an order that doesn't depend on load order", () => {
+    const plugins = Array.from({ length: 100 }, (_, index) => ({
+      ...tool(`a_plugin_${String(index).padStart(3, "0")}`, "Plugin."),
+      order: 10 + index,
+    }))
+    const builtins = [
+      { ...tool("generate_image", "Generate an image."), order: 1 },
+      { ...tool("cd", "Change directory."), order: 0 },
+    ]
+    const line = listing(render([...plugins, ...builtins]))
+    expect(line).toContain("a_plugin_097, cd, generate_image and more")
+    expect(line).not.toContain("a_plugin_098")
+    // Under the cap, plugins loading in another order sends nothing. Past it, a new order can change which names fit.
+    const few = [...plugins.slice(0, 50), ...builtins]
+    expect(
+      update(
+        few,
+        few.map((entry) => ({ ...entry, order: 200 - entry.order })),
+      ),
+    ).toBeUndefined()
   })
 
   test("renders only the no-tools notice for an empty catalog", () => {
