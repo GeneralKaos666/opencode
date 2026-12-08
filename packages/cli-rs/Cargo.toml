@@ -170,3 +170,13 @@ codegen-units = 64
 inherits = "release"
 lto = "thin"
 codegen-units = 1
+
+# opentui-sys 0.9.15 lists its supported targets in build.rs and has no Android entry, so it panics before it reads
+# `OPENTUI_LIB_DIR`; `opentui` 0.9.15 in turn calls two APIs bionic lacks (`__errno_location`, `getdtablesize`) and
+# treats Android as neither Linux nor macOS. OpenTUI's release zips have no Android build either: OpenCode for Android
+# publishes the bionic library on its `vendors` release, and script/opentui-native.ts installs it. These patches add the
+# target and link that shared library, because the static archive cannot link for bionic. Delete both patches and
+# vendor/ once OpenTUI supports Android upstream.
+[patch.crates-io]
+opentui = { path = "vendor/opentui" }
+opentui-sys = { path = "vendor/opentui-sys" }

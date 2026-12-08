@@ -1,17 +1,20 @@
-// Installs OpenTUI's native library for the client's pin from the OpenTUI release zip: the header, the static archive
-// opentui-sys links, and every licence and source-notice file of the zip (under `licenses/`). The zip is checked
-// against the sha256 in `releases` below and its `opentui.h` against the release's header hash, which opentui-sys's
-// build script checks again against its bindings. The release zips carry no GitHub attestation, so this table is the
-// control: a re-pin adds the release's rows from `gh release view <tag> -R anomalyco/opentui --json assets`.
+// Installs OpenTUI's native library for the client's pin: the header, the library opentui-sys links, and every licence
+// and source-notice file of the pin (under `licenses/`). Everywhere but Android this is the OpenTUI release zip, checked
+// against the sha256 in `releases` below. Android has no OpenTUI release zip, so its shared library comes from OpenCode
+// for Android's `vendors` release (see `vendors`), and its header and notices from a release zip of the same tag, which
+// are identical on every platform. In both cases the `opentui.h` is checked against the release's header hash, which
+// opentui-sys's build script checks again against its bindings. The release zips carry no GitHub attestation, so these
+// tables are the control: a re-pin adds the release's rows from `gh release view <tag> -R anomalyco/opentui --json assets`.
 //
 // Usage: bun run script/opentui-native.ts [--target <rust-target>] [--dest <dir>] [--quiet]
 //   The tag is `v` and the exact crates.io version of the `opentui` dependency in Cargo.toml
 //   (`version = "=X.Y.Z"`). Without `--target` it installs the
 //   host's library into the directory `.cargo/config.toml` names (`.opentui/<tag>/host`); with `--target` into
 //   `.opentui/<tag>/<target>`, unless `--dest` names another. It prints the directory, for `OPENTUI_LIB_DIR`.
-//   Downloaded zips are kept in `$XDG_CACHE_HOME/opencode/opentui-native`, so a new worktree needs no network.
-//   `--quiet` is the check `bun run cargo` runs first: silent when the directory is current, when `OPENTUI_LIB_DIR`
-//   is set in the shell, or when the pin is no release (a `git` or `path` spec, which brings its own directory).
+//   Downloaded files are kept in `$XDG_CACHE_HOME/opencode/opentui-native`, so a new worktree needs no network.
+//   `--quiet` is the check `bun run cargo` runs first on every host but Android: silent when the directory is current,
+//   when `OPENTUI_LIB_DIR` is set in the shell, or when the pin is no release (a `git` or `path` spec, which brings its
+//   own directory). Android needs the printed directory too, for the binary's rpath.
 //
 // Needs only Bun: the zip is read here, so it runs the same on Linux, macOS and Windows.
 import { createHash } from "node:crypto"
@@ -35,6 +38,21 @@ const releases: Record<string, { commit: string; header: string; zips: Record<st
       "linux-x64-musl": "978793896da3fa5ef0d080f999dab0365093212ca80c68c9b2af5630f28faea1",
       "windows-arm64": "9aeac2d36826459fef282be8038ac318505330df2b05b3c3109492fbb82847a6",
       "windows-x64": "13d3bc884c3dff6c851c3a9c6daf80b4a36362b6b861719f782f7b25558a068f",
+    },
+  },
+}
+
+// The targets OpenTUI publishes no release zip for: a shared library from another repository, its sha256, and which
+// release zip supplies the header and notices (`platform` in `targets`). OpenCode for Android builds the bionic library
+// with Zig and the NDK from the same tag and publishes it on its `vendors` release; rows come from that repository's
+// `vendor/manifest.txt`. The library is shared-only: its static archive cannot link for bionic, so opentui-sys links it
+// with `vendor/opentui-sys`, which adds the Android target.
+const vendors: Record<string, Record<string, { file: string; sha256: string; platform: string }>> = {
+  "v0.9.15": {
+    "aarch64-linux-android": {
+      file: "libopentui-0.9.15-android-aarch64.so",
+      sha256: "873ba71e0d5712d2e74a2001ae8b706bdbdeaa29b0fa7859c635cefc931a058b",
+      platform: "linux-arm64",
     },
   },
 }
@@ -66,12 +84,20 @@ const tag = `v${must(
 )}`
 const release = must(releases[tag], `no sha256 table for ${tag}; add its rows to script/opentui-native.ts`)
 const target = option("--target") ?? host()
-const spec = must(targets[target], `no OpenTUI release zip for ${target}; it has ${Object.keys(targets).join(", ")}`)
+const vendor = vendors[tag]?.[target]
+const spec = vendor
+  ? undefined
+  : must(
+      targets[target],
+      `no OpenTUI native library for ${target}; it has ${[...Object.keys(targets), ...Object.keys(vendors[tag] ?? {})].join(", ")}`,
+    )
 const dest = path.resolve(
   option("--dest") ?? (option("--target") ? path.join(root, ".opentui", tag, target) : await configured()),
 )
-const zip = `opentui-native-${tag}-${spec.platform}.zip`
-const sha256 = release.zips[spec.platform]
+const file = vendor ? vendor.file : `opentui-native-${tag}-${spec!.platform}.zip`
+const sha256 = vendor ? vendor.sha256 : release.zips[spec!.platform]
+// opentui-sys links this file: the zip's archive, or the vendored shared library on Android.
+const library = vendor ? "libopentui.so" : spec!.archive
 
 if (!(await current())) await install()
 if (!quiet) console.log(dest)
@@ -82,29 +108,28 @@ async function current() {
   if (!(await stamp.exists())) return false
   const known = await stamp.json()
   if (known.tag !== tag || known.target !== target || known.sha256 !== sha256) return false
-  if (!(await Bun.file(path.join(dest, spec.archive)).exists())) return false
+  if (!(await Bun.file(path.join(dest, library)).exists())) return false
   return fnv1a64(await Bun.file(path.join(dest, "opentui.h")).bytes()) === release.header
 }
 
 async function install() {
-  const bytes = await download()
-  const files = unzip(bytes, zip, fail)
+  const files = vendor ? await vendored(vendor) : unzip(await download(file, sha256, releaseUrl(file)), file, fail)
   const header = files.get("opentui.h")
-  if (!header || fnv1a64(header) !== release.header) fail(`${zip}'s opentui.h does not hash to ${release.header}`)
-  if (!files.has(spec.archive)) fail(`${zip} has no ${spec.archive}`)
+  if (!header || fnv1a64(header) !== release.header) fail(`${file}'s opentui.h does not hash to ${release.header}`)
+  if (!files.has(library)) fail(`${file} has no ${library}`)
   const notices = [...files.keys()].filter((name) =>
     /^(LICENSE|COPYING|NOTICE|AUTHORS|PATENTS)|-SOURCE\.md$/.test(name),
   )
-  if (!notices.includes("LICENSE")) fail(`${zip} has no LICENSE (OpenTUI's own)`)
+  if (!notices.includes("LICENSE")) fail(`${file} has no LICENSE (OpenTUI's own)`)
   // Written beside `dest` and renamed into place, so a build never sees half a directory.
   const staged = `${dest}.${process.pid}.tmp`
   await rm(staged, { recursive: true, force: true })
   await mkdir(path.join(staged, "licenses"), { recursive: true })
-  for (const name of ["opentui.h", spec.archive]) await Bun.write(path.join(staged, name), files.get(name)!)
+  for (const name of ["opentui.h", library]) await Bun.write(path.join(staged, name), files.get(name)!)
   for (const name of notices) await Bun.write(path.join(staged, "licenses", name), files.get(name)!)
   await Bun.write(
     path.join(staged, "STAMP.json"),
-    JSON.stringify({ tag, commit: release.commit, target, zip, sha256 }, null, 2) + "\n",
+    JSON.stringify({ tag, commit: release.commit, target, file, sha256 }, null, 2) + "\n",
   )
   await rm(dest, { recursive: true, force: true })
   await rename(staged, dest).catch(async (error) => {
@@ -112,23 +137,40 @@ async function install() {
     await rm(staged, { recursive: true, force: true })
     if (!(await current())) throw error
   })
-  console.error(`opentui-native: installed ${zip} (${target}) into ${path.relative(process.cwd(), dest) || "."}`)
+  console.error(`opentui-native: installed ${file} (${target}) into ${path.relative(process.cwd(), dest) || "."}`)
 }
 
-/** The zip, from the cache or the release, checked against the table. */
-async function download() {
+/** The vendored shared library, with the header and licence files of a release zip of the same tag. */
+async function vendored(source: { file: string; sha256: string; platform: string }) {
+  const bytes = await download(source.file, source.sha256, vendorsUrl(source.file))
+  const zip = `opentui-native-${tag}-${source.platform}.zip`
+  const files = unzip(await download(zip, release.zips[source.platform], releaseUrl(zip)), zip, fail)
+  // The zip of the same tag carries the same header and notices; only its library is replaced by the bionic one.
+  files.set(library, bytes)
+  return files
+}
+
+function vendorsUrl(name: string) {
+  return `https://github.com/GeneralKaos666/opencode-android/releases/download/vendors/${name}`
+}
+
+function releaseUrl(name: string) {
+  return `https://github.com/anomalyco/opentui/releases/download/${tag}/${name}`
+}
+
+/** The file, from the cache or its URL, checked against its sha256. */
+async function download(name: string, expected: string, url: string) {
   const cache = path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), "opencode", "opentui-native")
-  const cached = Bun.file(path.join(cache, zip))
-  if ((await cached.exists()) && digest(await cached.bytes()) === sha256) return cached.bytes()
-  const url = `https://github.com/anomalyco/opentui/releases/download/${tag}/${zip}`
+  const cached = Bun.file(path.join(cache, name))
+  if ((await cached.exists()) && digest(await cached.bytes()) === expected) return cached.bytes()
   console.error(`opentui-native: downloading ${url}`)
   const response = await fetch(url)
   if (!response.ok) fail(`${url}: ${response.status} ${response.statusText}`)
   const bytes = new Uint8Array(await response.arrayBuffer())
   const got = digest(bytes)
-  if (got !== sha256) fail(`${zip} has sha256 ${got}, not ${sha256}`)
+  if (got !== expected) fail(`${name} has sha256 ${got}, not ${expected}`)
   await mkdir(cache, { recursive: true })
-  const partial = path.join(cache, `${zip}.${process.pid}.tmp`)
+  const partial = path.join(cache, `${name}.${process.pid}.tmp`)
   await Bun.write(partial, bytes)
   await rename(partial, cached.name!)
   return bytes

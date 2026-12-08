@@ -7,6 +7,15 @@ say "native"; crates, this directory, and `OPENCODE_RS_*` variables say "rs".
 
 - Run cargo through the package script, for example `bun run --cwd packages/cli-rs cargo check -p opencode-api`. It
   installs OpenTUI's native library, and cargo reads `.cargo/config.toml` only from the current directory.
+- OpenTUI publishes no Android release. On an `aarch64-linux-android` host `script/opentui-native.ts` installs the
+  bionic `libopentui.so` from OpenCode for Android's `vendors` release, with the pin's header and notices from the
+  OpenTUI release zip of the same tag. `vendor/opentui-sys` adds that target and links the shared library, because
+  OpenTUI's static archive cannot link for bionic, and `vendor/opentui` replaces the two libc calls bionic lacks;
+  `script/cargo.ts` links it and adds its directory to the binary's rpath. Delete both once OpenTUI supports Android
+  upstream.
+- Termux's `opentui` package installs a different `libopentui.so` in `$PREFIX/lib`, which the host's compiler puts
+  first in the binary's runpath, so ours loads only through `LD_LIBRARY_PATH=.opentui/<tag>/host`; uninstalling the
+  package also fixes it.
 - `rust-toolchain.toml` pins the toolchain.
 - OpenTUI is the crates.io `opentui` at an exact `version` in `Cargo.toml`. To re-pin it, change these together: the
   release's rows in the sha256 table in `script/opentui-native.ts`, the `version`, `Cargo.lock`, and the directory in

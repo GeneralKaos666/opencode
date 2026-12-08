@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "cargo": "bun run script/opentui-native.ts --quiet && cargo",
+    "cargo": "bun run script/cargo.ts",
     "opentui:native": "bun run script/opentui-native.ts",
     "generate": "bun run script/generate.ts",
     "fixtures": "bun run parity/fixtures.ts",

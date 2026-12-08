@@ -12,6 +12,14 @@ bun run --cwd packages/cli-rs cargo build --release --bin opencode-native
 Always run cargo through `bun run cargo`: it installs OpenTUI's native library first, and cargo reads
 `.cargo/config.toml` only inside `packages/cli-rs`.
 
+On Android OpenTUI publishes no release, so the script installs the bionic `libopentui.so` from OpenCode for
+Android's `vendors` release, and `vendor/opentui` + `vendor/opentui-sys` add the target, link it as a shared
+library, and replace the libc calls bionic lacks.
+
+Termux's `opentui` package ships another `libopentui.so` in `$PREFIX/lib`, which the host's compiler puts first in
+the binary's runpath. With that package installed, run the binary as
+`LD_LIBRARY_PATH=.opentui/v0.9.15/host target/release/opencode-native`, or uninstall it.
+
 Run `target/release/opencode-native` in a project directory to open the TUI, or add `-c` to continue the last
 session there.
 
