@@ -262,10 +262,7 @@ export const instructions = (enabled: boolean, canSpawnAgents = true): Instructi
     read: Effect.succeed(!enabled ? Instructions.removed : canSpawnAgents ? guide : llmOnlyGuide),
     render: {
       initial: (text) => text,
-      changed: (previous, current) =>
-        current === llmOnlyGuide && previous.startsWith("## agent()")
-          ? `agent() and agent.start() are no longer available in Code Mode scripts; llm() still is.\n\n${current}`
-          : current,
+      changed: (previous, current) => (previous === current ? undefined : current),
       removed: () => "agent(), agent.start() and llm() are no longer available in Code Mode scripts.",
     },
   })

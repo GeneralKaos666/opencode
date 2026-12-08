@@ -157,13 +157,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
           type: "system",
           text: event.data.text,
           description: `Instructions updated: ${sources.join(", ")}`,
-          // What the notice changed, so the state at any message can be rebuilt for forks and reverts.
-          metadata: {
-            ...event.metadata,
-            notice: "instructions",
-            instructionSources: sources,
-            instructionDelta: event.data.delta,
-          },
+          metadata: { ...event.metadata, notice: "instructions", instructionSources: sources },
           time: { created },
         }),
       )

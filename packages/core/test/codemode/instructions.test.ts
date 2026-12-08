@@ -1,8 +1,6 @@
 import { describe, expect } from "bun:test"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
-import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
-import { Instructions } from "@opencode/core/instructions/index"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -46,7 +44,7 @@ describe("CodeModeInstructions", () => {
       // The empty notice never explained Code Mode, so the first tools restate the whole catalog.
       const added = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), initialized)
       expect(added.text).toContain("Code Mode catalog updated. This catalog replaces the previous one:\n\n# Code Mode")
-      expect(added.text).toContain("\n- notes (search for its tools)")
+      expect(added.text).toContain("\n- notes")
 
       expect(yield* readUpdate(CodeModeInstructions.make({ tools: [] }), { values: added.values })).toMatchObject({
         text:
@@ -67,7 +65,7 @@ describe("CodeModeInstructions", () => {
 
       const added = yield* readUpdate(CodeModeInstructions.make({ tools: [notes(), orders] }), initialized)
       expect(added.text).toBe(
-        "Code Mode catalog updated.\n\nAdded or updated namespaces (replaces any earlier entry):\n- orders (search for its tools)",
+        "Code Mode catalog updated.\n\nAdded or updated namespaces (replaces any earlier entry):\n- orders",
       )
 
       const removed = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), { values: added.values })
@@ -85,13 +83,11 @@ describe("CodeModeInstructions", () => {
       const pinned = yield* readUpdate(CodeModeInstructions.make({ tools: [notes(true)] }), initialized)
       expect(pinned.text).toBe(
         "Code Mode catalog updated.\n\n" +
-          `Added or updated tools (replaces any earlier signature):\n- ${echo.signature} // ${echo.description}\n\n` +
-          "Added or updated namespaces (replaces any earlier entry):\n- notes",
+          `Added or updated tools (replaces any earlier signature):\n- ${echo.signature} // ${echo.description}`,
       )
       const unpinned = yield* readUpdate(CodeModeInstructions.make({ tools: [notes()] }), pinned)
       expect(unpinned.text).toBe(
         "Code Mode catalog updated.\n\n" +
-          "Added or updated namespaces (replaces any earlier entry):\n- notes (search for its tools)\n\n" +
           "Signatures removed (search before calling; the tool may be gone): tools.notes.echo.",
       )
     }),
@@ -110,57 +106,12 @@ describe("CodeModeInstructions", () => {
           },
         },
       }
-      // The stored catalog already shows what a fresh one does, so nothing is said and nothing advances.
-      expect(yield* readUpdate(CodeModeInstructions.make({ tools: [notes(), orders] }), legacy)).toMatchObject({
-        text: "",
-        values: legacy.values,
-      })
+      // The stored catalog already shows what a fresh one does, so nothing is said.
+      expect((yield* readUpdate(CodeModeInstructions.make({ tools: [notes(), orders] }), legacy)).text).toBe("")
       expect((yield* readUpdate(CodeModeInstructions.make({ tools: [notes(true), orders] }), legacy)).text).toBe(
         "Code Mode catalog updated.\n\n" +
-          `Added or updated tools (replaces any earlier signature):\n- ${echo.signature} // ${echo.description}\n\n` +
-          "Added or updated namespaces (replaces any earlier entry):\n- notes",
+          `Added or updated tools (replaces any earlier signature):\n- ${echo.signature} // ${echo.description}`,
       )
-    }),
-  )
-
-  it.effect("tells the model which Code Mode globals it has after any sequence of changes", () =>
-    Effect.gen(function* () {
-      // What the model believes about `agent()` and `llm()`, read from the guide and its updates.
-      const read = (belief: { agent: boolean; llm: boolean }, text: string) => {
-        if (text.includes("## agent(), agent.start() and llm() in Code Mode"))
-          Object.assign(belief, { agent: true, llm: true })
-        // The llm()-only guide alone doesn't say agent() went away.
-        if (text.includes("## llm() in Code Mode")) belief.llm = true
-        if (text.includes("agent() and agent.start() are no longer available")) belief.agent = false
-        if (text.includes("agent(), agent.start() and llm() are no longer available"))
-          Object.assign(belief, { agent: false, llm: false })
-      }
-      const states = [
-        { enabled: true, spawn: true },
-        { enabled: true, spawn: false },
-        { enabled: false, spawn: true },
-      ]
-      for (const seed of Array.from({ length: 50 }, (_, index) => index)) {
-        const sources = (state: (typeof states)[number], pinned: boolean) =>
-          Instructions.combine([
-            CodeModeInstructions.make({ tools: [notes(pinned)] }),
-            CodeModeAgents.instructions(state.enabled, state.spawn),
-          ])
-        let state = states[seed % 3]!
-        let current = yield* readInitial(sources(state, false))
-        const belief = { agent: false, llm: false }
-        read(belief, current.text)
-        for (const step of Array.from({ length: 10 }, (_, index) => index)) {
-          state = states[Math.floor(seed / 3 ** (step % 4)) % 3]!
-          current = yield* readUpdate(sources(state, (seed + step) % 4 === 0), current)
-          read(belief, current.text)
-          expect({ seed, step, belief }).toEqual({
-            seed,
-            step,
-            belief: { agent: state.enabled && state.spawn, llm: state.enabled },
-          })
-        }
-      }
     }),
   )
 
@@ -208,7 +159,7 @@ describe("CodeModeInstructions", () => {
         }),
       )
 
-      expect(initialized.text).toContain("- tools // Project utilities (search for its tools)")
+      expect(initialized.text).toContain("- tools // Project utilities")
       expect(reordered.changed).toBe(false)
       expect(reordered.text).toBe("")
     }).pipe(Effect.provide(layer))

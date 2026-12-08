@@ -1472,7 +1472,6 @@ export type SessionForked = {
     parentID: SessionID
     boundary: SessionForkBoundary
     instructions?: { [x: InstructionKey]: InstructionHash }
-    instructionEpoch?: { start: number; through: number; initial: { [x: InstructionKey]: InstructionHash } }
     instructionEntries?: InstructionEntrySnapshot
   }
 }

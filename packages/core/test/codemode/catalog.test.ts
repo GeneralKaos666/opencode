@@ -71,7 +71,7 @@ describe("CodeModeCatalog.build", () => {
         "## Namespaces",
         "",
         "A namespace is not a tool. Call `search({ namespace })` to find its tools.",
-        "- github (search for its tools)",
+        "- github",
         "- opencode // Manage OpenCode. (more: search)",
         "  - tools.opencode.session.move({",
         "    id: string,",
@@ -80,7 +80,7 @@ describe("CodeModeCatalog.build", () => {
         "    id: string,",
         "  }): Promise<string> // Create a session.",
         "    // Returns its ID.",
-        "  - opencode.worktree // Worktree tools. (search for its tools)",
+        "  - opencode.worktree // Worktree tools.",
       ].join("\n"),
     )
     expect(listing(render(world))).not.toContain("get_issue")
@@ -179,7 +179,7 @@ describe("CodeModeCatalog.build", () => {
         "## Namespaces",
         "",
         "A namespace is not a tool. Call `search({ namespace })` to find its tools.",
-        "- github (search for its tools)",
+        "- github",
         "- opencode // Manage OpenCode. (more: search)",
         "  - tools.opencode.session_create({",
         "    id: string,",
@@ -222,13 +222,13 @@ describe("CodeModeInstructions.update", () => {
           "  id: string,",
           "}): Promise<string> // List models.",
         ].join("\n"),
-        "Added or updated namespaces (replaces any earlier entry):\n- linear (search for its tools)\n- opencode // Manage OpenCode.",
+        "Added or updated namespaces (replaces any earlier entry):\n- linear\n- opencode // Manage OpenCode.",
         "Standalone tools without signatures (call `search(...)` first): approve_alert, cd, generate_image.",
       ].join("\n\n"),
     )
   })
 
-  test("marks a namespace whose tools stop all being shown, and back", () => {
+  test("marks a namespace that stops showing all its tools, and back", () => {
     const github = (shown: boolean) => [
       namespace("github", [
         { ...pinned("github.get_issue", "Get an issue."), pinned: shown },
@@ -279,7 +279,7 @@ describe("CodeModeInstructions.update", () => {
       ])
     expect(update([dashed(true)], [dashed(false)])).toBe(
       "Code Mode catalog updated.\n\n" +
-        "Added or updated namespaces (replaces any earlier entry):\n- context-7 (search for its tools)\n\n" +
+        "Added or updated namespaces (replaces any earlier entry):\n- context-7\n\n" +
         'Signatures removed (search before calling; the tool may be gone): tools["context-7"].resolve.',
     )
     expect(
@@ -374,7 +374,7 @@ const sorted = (belief: Belief) => [...belief].toSorted(([left], [right]) => (le
  * 2. Rendering is readable back into the blocks it came from.
  * 3. An update says something exactly when something visible changed.
  * 4. Only pinned tools are shown with a signature.
- * 5. A namespace is marked exactly when some of its tools aren't shown.
+ * 5. A namespace is marked exactly when it shows some of its tools but not all.
  * 6. Fewer than 10% of updates restate the whole catalog.
  */
 test("catalog updates match a fresh catalog", () => {
@@ -416,7 +416,12 @@ test("catalog updates match a fresh catalog", () => {
   const markers = (space: Space, parent: string): ReadonlyArray<[string, boolean]> =>
     [...space.nested].flatMap(([key, nested]) => [
       ...(has(nested) && (parent === "" || nested.description)
-        ? [[`${parent}${key}`, folded(nested).some((item) => !item.pinned)] as [string, boolean]]
+        ? [
+            [
+              `${parent}${key}`,
+              folded(nested).some((item) => !item.pinned) && folded(nested).some((item) => item.pinned),
+            ] as [string, boolean],
+          ]
         : []),
       ...markers(nested, `${parent}${key}.`),
     ])
@@ -545,7 +550,7 @@ test("catalog updates match a fresh catalog", () => {
           const line = rendered
             .split("\n")
             .find((item) => new RegExp(`^ {0,2}- ${name.replace(/\./g, "\\.")}( |$)`).test(item))
-          expect({ context, name, hidden: /\((more: search|search for its tools)\)$/.test(line ?? "") }).toEqual({
+          expect({ context, name, hidden: / \(more: search\)$/.test(line ?? "") }).toEqual({
             context,
             name,
             hidden,

@@ -106,11 +106,10 @@ function folded(namespace: Namespace): ReadonlyArray<Tool> {
   return namespace.tools.flatMap((entry) => (entry.type === "tool" ? [entry] : described(entry) ? [] : folded(entry)))
 }
 
-// Whether a namespace has tools the catalog doesn't show, without counting them, so it changes only when that flips.
-function more(tools: ReadonlyArray<{ readonly pinned?: boolean }>) {
-  if (tools.every((tool) => tool.pinned)) return ""
-  return tools.some((tool) => tool.pinned) ? " (more: search)" : " (search for its tools)"
-}
+// Marks a namespace that shows some of its tools but not all, without counting them, so it changes only when that flips.
+// One that shows none needs no mark: the namespace intro already says to search.
+const more = (tools: ReadonlyArray<{ readonly pinned?: boolean }>) =>
+  tools.some((tool) => tool.pinned) && tools.some((tool) => !tool.pinned) ? " (more: search)" : ""
 
 // Everything inside a namespace sits one level under it, with the description's further lines continuing under the
 // first.
